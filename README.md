@@ -26,7 +26,7 @@ Record formats:
 
 This storage strategy allows for crash recovery. If our process terminates, `open()` sequentially scans the log file on disk to rebuild the hash index.
 
-We also ensure data integrity by storing the CRC32 checksum of new records, and verifying them whenever they are retrieved from the log.
+We also detect data corruption by storing the CRC32 checksum of new records, and verifying them whenever they are retrieved from the log.
 
 Since we don't overwrite or delete log entries, it's useful to occasionally go through and "clean up" unnecessary data. For example, if we put a record, update its value three times, then delete it, the log will continue to have five records that are no longer needed. We call `compact()` to scan through the file and replace it with a new log that only contains the last-updated entries that haven't been deleted. The hash index is also updated to reflect the adjusted byte offsets of the values.
 
@@ -34,8 +34,8 @@ An extension of this storage strategy which was not implemented here is to split
 
 API:
 - `create(path)` - Creates an empty log and hash index.
-- `open(path)` - Reopens existing data file and attempts to rebuild index.
+- `open(path)` - Reopens existing data file and attempts to rebuild index. If any record fails to parse or has an invalid checksum, the whole operation fails.
 - `get(key)` - Returns the value associated with key, if it exists.
 - `put(key, value)` - Inserts key and value into the database and hash index, overwriting an existing value if the key has already been written (doesn't actually overwrite the value on disk).
-- `delete(key, value)` -  "Removes" the key-value pair by appending a delete record to the log and removing the entry from the hash index. Returns the value if it exists.
+- `delete(key)` -  "Removes" the key-value pair by appending a delete record to the log and removing the entry from the hash index. Returns the value if it exists.
 - `compact()` - Replaces the log file and hash index by removing all old, redundant put and delete records.

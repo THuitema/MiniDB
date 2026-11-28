@@ -60,6 +60,7 @@ impl AppendLogDB {
     }
 
     // Reopens existing data file and attempts to rebuild index
+    // If any record fails to parse or has an invalid checksum, the whole operation fails
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
         let mut file = match OpenOptions::new()
