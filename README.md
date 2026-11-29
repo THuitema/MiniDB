@@ -39,3 +39,15 @@ API:
 - `put(key, value)` - Inserts key and value into the database and hash index, overwriting an existing value if the key has already been written (doesn't actually overwrite the value on disk).
 - `delete(key)` -  "Removes" the key-value pair by appending a delete record to the log and removing the entry from the hash index. Returns the value if it exists.
 - `compact()` - Replaces the log file and hash index by removing all old, redundant put and delete records.
+
+### Experiment: Finding the optimal compaction frequency
+File: `experiments/compaction.rs`
+
+Given 1,000 unique keys and 10,000 random puts using these keys, how often should we call `compact()` to maximize write throughput while minimizing the log file size?
+
+![Write Throughput](src/experiments/compaction_write_throughput.png)
+![Average and Peak File Size](src/experiments/compaction_file_size.png)
+
+It's clear from the graphs that as we compact more frequently, write throughput decreases while average and peak file sizes decrease.
+
+Compacting every 2,000 writes seems like a good sweet spot before hitting diminishing returns on file size while throughput skyrockets.
