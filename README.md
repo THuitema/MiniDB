@@ -50,4 +50,4 @@ Given 1,000 unique keys and 10,000 random puts using these keys, how often shoul
 
 It's clear from the graphs that as we compact more frequently, write throughput decreases while average and peak file sizes decrease.
 
-Compacting every 2,000 writes seems like a good sweet spot before hitting diminishing returns on file size while throughput skyrockets.
+Compacting every 2,000 writes seems like a good sweet spot before hitting diminishing returns on file size while throughput plummets.
