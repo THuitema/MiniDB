@@ -29,9 +29,12 @@ API:
 - `compact()` - Replaces the log file and hash index by removing all old, redundant put and delete records.
 
 ### Experiment: Finding the optimal compaction frequency
-File: `examples/compaction.rs
+Given 1,000 unique keys and 10,000 random puts, how often should we call `compact()` to maximize write throughput while minimizing the log file size?
 
-Given 1,000 unique keys and 10,000 random puts using these keys, how often should we call `compact()` to maximize write throughput while minimizing the log file size?
+Run the experiment:
+```sh
+cargo run --release --example compaction
+```
 
 ![Write Throughput](examples/compaction_write_throughput.png)
 ![Average and Peak File Size](examples/compaction_file_size.png)
@@ -39,9 +42,3 @@ Given 1,000 unique keys and 10,000 random puts using these keys, how often shoul
 It's clear from the graphs that as we compact more frequently, write throughput decreases while average and peak file sizes decrease.
 
 Compacting every 2,000 writes seems like a good sweet spot before hitting diminishing returns on file size while throughput plummets.
-
-Run the compaction experiment with:
-
-```sh
-cargo run --release --example compaction
-```
