@@ -2,23 +2,11 @@
 
 A Rust project for a small database as I study Designing Data-Intensive Applications.
 
-Each database engine will be implemented in `/src/storage`, each supporting the common operations `get`, `put` and `delete`.
+The storage engine in `src/storage/` supports `get`, `put` and `delete`.
 
-Run the executable with:
+## Append-only log
 
-```sh
-cargo run
-```
-
-## Version 1: In-memory HashMap
-File: `memory.rs`
-
-Just a HashMap, nothing special going on here. Requires all data to fit within memory, and does not persist through crashes.
-
-## Version 2: Append-only Log
-File: `append_log.rs`
-
-This database writes key-value entries to disk. As the name suggests, entries are not overwritten. Instead, we append new records to the end of the log to reflect updates. Meanwhile, we maintain an in-memory hash index that maps a key to the byte offset of its associated record on disk.
+This database engine writes key-value entries to disk. As the name suggests, entries are not overwritten. Instead, we append new records to the end of the log to reflect updates. Meanwhile, we maintain an in-memory hash index that maps a key to the byte offset of its associated record on disk.
 
 Record formats:
 - Put: `<crc32: u32><op: u8 = 0><key_len: u32><value_len: u32><key bytes><value bytes>`
@@ -41,13 +29,19 @@ API:
 - `compact()` - Replaces the log file and hash index by removing all old, redundant put and delete records.
 
 ### Experiment: Finding the optimal compaction frequency
-File: `experiments/compaction.rs`
+File: `examples/compaction.rs
 
 Given 1,000 unique keys and 10,000 random puts using these keys, how often should we call `compact()` to maximize write throughput while minimizing the log file size?
 
-![Write Throughput](src/experiments/compaction_write_throughput.png)
-![Average and Peak File Size](src/experiments/compaction_file_size.png)
+![Write Throughput](examples/compaction_write_throughput.png)
+![Average and Peak File Size](examples/compaction_file_size.png)
 
 It's clear from the graphs that as we compact more frequently, write throughput decreases while average and peak file sizes decrease.
 
 Compacting every 2,000 writes seems like a good sweet spot before hitting diminishing returns on file size while throughput plummets.
+
+Run the compaction experiment with:
+
+```sh
+cargo run --release --example compaction
+```

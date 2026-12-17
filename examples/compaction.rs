@@ -9,7 +9,7 @@ Hypothesis: As compaction becomes more frequent,
     (2) Overall write throughput will decrease since more time is spent compacting
 */
 
-use crate::storage::append_log::AppendLogDB;
+use mini_db::Storage;
 use rand::{Rng, RngExt, SeedableRng, rngs::StdRng};
 use std::{
     cmp::max,
@@ -24,17 +24,19 @@ const TRIALS: usize = 3;
 const KEY_SIZE: usize = 16;
 const VALUE_SIZE: usize = 256;
 const BASE_SEED: u64 = 0x5eed_5eed_5eed_5eed;
-// Zero means no compaction.
-const COMPACT_INTERVALS: [usize; 9] = [0, 5000, 3333, 2500, 2000, 1500, 1000, 500, 250];
+const COMPACT_INTERVALS: [usize; 9] = [0, 5000, 3333, 2500, 2000, 1500, 1000, 500, 250]; // Compact every X operations (0 = no compaction)
 
 struct Workload {
     initial_values: Vec<Vec<u8>>,
     writes: Vec<(usize, Vec<u8>)>,
 }
 
-// Treat path as a prefix for per-trial log files, which are removed after each run.
-pub fn run_experiment(path: impl AsRef<Path>) -> io::Result<()> {
-    // A fresh prefix avoids collisions with files left by interrupted runs.
+fn main() -> std::io::Result<()> {
+    let log_prefix = std::env::temp_dir().join("compaction-test");
+    run_experiment(log_prefix)
+}
+
+fn run_experiment(path: impl AsRef<Path>) -> io::Result<()> {
     let run_id = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
@@ -42,7 +44,7 @@ pub fn run_experiment(path: impl AsRef<Path>) -> io::Result<()> {
     let mut run_prefix = path.as_ref().as_os_str().to_os_string();
     run_prefix.push(format!(".run-{}-{run_id}", std::process::id()));
 
-    // Use the same 16-byte key set in every run.
+    // Use the same 16-byte key set in every run
     let keys: Vec<Vec<u8>> = (0..UNIQUE_KEYS)
         .map(|key_id| {
             let mut key = vec![0u8; KEY_SIZE];
@@ -54,7 +56,7 @@ pub fn run_experiment(path: impl AsRef<Path>) -> io::Result<()> {
     println!("starting experiment!");
 
     for trial in 0..TRIALS {
-        // Generate one seeded workload per trial so every interval sees identical writes.
+        // Generate one seeded workload per trial so every interval sees identical writes
         let workload = Workload::for_trial(trial);
 
         for interval in COMPACT_INTERVALS {
@@ -105,7 +107,7 @@ fn run_interval(
     workload: &Workload,
     interval: usize,
 ) -> io::Result<(Duration, u64, u64)> {
-    let mut db = AppendLogDB::create(path)?;
+    let mut db = Storage::create(path)?;
 
     let result = (|| -> io::Result<_> {
         // Populate the live key set before starting the timed workload.
@@ -113,7 +115,6 @@ fn run_interval(
             db.put(key.clone(), value)?;
         }
 
-        // Time writes and compactions together; compact after each full interval.
         let start = Instant::now();
         let mut size_sum: u64 = 0;
         let mut max_size: u64 = 0;
@@ -132,7 +133,6 @@ fn run_interval(
         Ok((start.elapsed(), size_sum, max_size))
     })();
 
-    // Close and remove this run's log even if a write or compaction failed.
     drop(db);
     let cleanup = fs::remove_file(path);
     let measurements = result?;
