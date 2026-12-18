@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package storage;
+
+message Record {
+  oneof operation {
+    Put put = 1;
+    Delete delete = 2;
+  }
+}
+
+message Put {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+message Delete {
+  bytes key = 1;
+}
