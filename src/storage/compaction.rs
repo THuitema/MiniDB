@@ -1,4 +1,4 @@
-use super::{HEADER_LEN, Record, Storage};
+use super::{Record, Storage};
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
@@ -37,22 +37,19 @@ impl Storage {
 
         loop {
             match Self::read_next_record(&mut reader) {
-                Ok(Some((Record::Put { key, value }, record_offset))) => {
+                Ok(Some((Record::Put { key, value }, offset, len))) => {
                     // if this is the latest update for the key, add to the new log and index
-                    if self.index.get(&key)
-                        == Some(&(record_offset, HEADER_LEN + key.len() + value.len()))
-                    {
+                    if self.index.get(&key) == Some(&(offset, len)) {
                         let new_record = Record::Put {
                             key: key.clone(),
-                            value: value.clone(),
+                            value,
                         };
-                        let new_record_offset =
+                        let new_record_location =
                             Self::append_record(&mut compacted_file, &new_record)?;
-                        let new_record_len = HEADER_LEN + key.len() + value.len();
-                        compacted_index.insert(key, (new_record_offset, new_record_len));
+                        compacted_index.insert(key, new_record_location);
                     }
                 }
-                Ok(Some((Record::Delete { key: _ }, _))) => continue,
+                Ok(Some((Record::Delete { key: _ }, _, _))) => continue,
                 Ok(None) => break,
                 Err(e) => return Err(e),
             }

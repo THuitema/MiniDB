@@ -5,8 +5,8 @@ use std::{
 };
 
 impl Storage {
-    // Writes the record to the end of file, returning the offset of the first byte
-    pub(super) fn append_record(file: &mut File, record: &Record) -> io::Result<u64> {
+    // Writes the record to the end of file, returning its offset and encoded length
+    pub(super) fn append_record(file: &mut File, record: &Record) -> io::Result<(u64, usize)> {
         let record_offset = file.seek(std::io::SeekFrom::End(0))?;
         let buffer = Self::encode_record(record);
 
@@ -14,17 +14,17 @@ impl Storage {
         file.write_all(&buffer)?;
         file.sync_data()?;
 
-        Ok(record_offset)
+        Ok((record_offset, buffer.len()))
     }
 
-    // Returns next record parsed into Record, and byte offset in file of record start
+    // Returns the next record, its byte offset and its encoded length
     // If EOF, None is returned
     pub(super) fn read_next_record<R: Read + Seek>(
         reader: &mut R,
-    ) -> io::Result<Option<(Record, u64)>> {
+    ) -> io::Result<Option<(Record, u64, usize)>> {
         let record_offset = reader.stream_position()?;
 
-        // Parse header to get key and value lengths
+        // Parse header to get the protobuf payload length
         let mut bytes = vec![0u8; HEADER_LEN];
         match reader.read_exact(&mut bytes[..1]) {
             Ok(()) => {}
@@ -33,14 +33,11 @@ impl Storage {
         }
         reader.read_exact(&mut bytes[1..])?;
 
-        let (_, _, key_len, value_len) = Self::decode_header(&bytes)?;
-
-        // Read key and value
-        let mut payload = vec![0u8; key_len + value_len];
-        reader.read_exact(&mut payload)?;
-        bytes.extend_from_slice(&payload);
+        let (_, payload_len) = Self::decode_header(&bytes)?;
+        bytes.resize(HEADER_LEN + payload_len, 0);
+        reader.read_exact(&mut bytes[HEADER_LEN..])?;
 
         let record = Self::decode_record(&bytes)?;
-        Ok(Some((record, record_offset)))
+        Ok(Some((record, record_offset, bytes.len())))
     }
 }

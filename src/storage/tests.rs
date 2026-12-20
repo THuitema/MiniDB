@@ -1,4 +1,4 @@
-use super::{Record, Storage};
+use super::{HEADER_LEN, MAX_BYTES, Record, Storage};
 use std::{
     io::{self, Cursor, Write},
     path::PathBuf,
@@ -33,6 +33,15 @@ impl Drop for TestLog {
     }
 }
 
+fn frame(payload: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(payload);
+    let checksum = crc32fast::hash(&bytes[4..]);
+    bytes[..4].copy_from_slice(&checksum.to_le_bytes());
+    bytes
+}
+
 #[test]
 fn encode_put_record() {
     let record = Record::Put {
@@ -41,8 +50,7 @@ fn encode_put_record() {
     };
     let bytes = Storage::encode_record(&record);
 
-    assert_eq!(&bytes[4..], b"\x00\x03\x00\x00\x00\x05\x00\x00\x00keyvalue");
-    assert_eq!(&bytes[..4], &crc32fast::hash(&bytes[4..]).to_le_bytes());
+    assert_eq!(bytes, frame(b"\x0a\x0c\x0a\x03key\x12\x05value"));
 }
 
 #[test]
@@ -52,8 +60,7 @@ fn encode_delete_record() {
     };
     let bytes = Storage::encode_record(&record);
 
-    assert_eq!(&bytes[4..], b"\x01\x03\x00\x00\x00\x00\x00\x00\x00key");
-    assert_eq!(&bytes[..4], &crc32fast::hash(&bytes[4..]).to_le_bytes());
+    assert_eq!(bytes, frame(b"\x12\x05\x0a\x03key"));
 }
 
 #[test]
@@ -64,7 +71,10 @@ fn decode_record_rejects_bad_header_and_short_payload() {
     let bytes = Storage::encode_record(&record);
 
     assert_eq!(
-        Storage::decode_record(&bytes[..12]).err().unwrap().kind(),
+        Storage::decode_record(&bytes[..HEADER_LEN - 1])
+            .err()
+            .unwrap()
+            .kind(),
         io::ErrorKind::UnexpectedEof
     );
     assert_eq!(
@@ -75,19 +85,74 @@ fn decode_record_rejects_bad_header_and_short_payload() {
         io::ErrorKind::UnexpectedEof
     );
 
-    let mut invalid_op = bytes.clone();
-    invalid_op[4] = 2;
+    let mut extra = bytes.clone();
+    extra.push(0);
     assert_eq!(
-        Storage::decode_record(&invalid_op).err().unwrap().kind(),
+        Storage::decode_record(&extra).err().unwrap().kind(),
         io::ErrorKind::InvalidData
     );
 
     let mut invalid_len = bytes;
-    invalid_len[5..9].copy_from_slice(&4097u32.to_le_bytes());
+    invalid_len[4..HEADER_LEN].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(
         Storage::decode_record(&invalid_len).err().unwrap().kind(),
         io::ErrorKind::InvalidData
     );
+}
+
+#[test]
+fn rejects_invalid_protobuf_with_valid_checksum() {
+    for payload in [b"".as_slice(), b"\x0a\x02\x0a"] {
+        assert_eq!(
+            Storage::decode_record(&frame(payload))
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+}
+
+#[test]
+fn rejects_oversized_fields_within_payload_limit() {
+    let oversized = vec![0; MAX_BYTES + 1];
+    for record in [
+        Record::Put {
+            key: oversized.clone(),
+            value: vec![],
+        },
+        Record::Put {
+            key: vec![],
+            value: oversized.clone(),
+        },
+        Record::Delete { key: oversized },
+    ] {
+        let bytes = Storage::encode_record(&record);
+        Storage::decode_header(&bytes).unwrap();
+        assert_eq!(
+            Storage::decode_record(&bytes).err().unwrap().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+}
+
+#[test]
+fn protobuf_lengths_survive_reopen_and_compaction() -> io::Result<()> {
+    let log = TestLog::new();
+    let mut db = Storage::create(&log.path)?;
+    let sizes = [0, 127, 128, MAX_BYTES];
+    for size in sizes {
+        db.put(vec![0xff; size], vec![0; size])?;
+    }
+    drop(db);
+    let mut db = Storage::open(&log.path)?;
+    db.compact()?;
+    drop(db);
+    let db = Storage::open(&log.path)?;
+    for size in sizes {
+        assert_eq!(db.get(vec![0xff; size])?, Some(vec![0; size]));
+    }
+    Ok(())
 }
 
 #[test]
@@ -139,10 +204,10 @@ fn read_next_record_decodes_records_and_tracks_offsets() -> io::Result<()> {
     let delete = Storage::encode_record(&Record::Delete {
         key: b"key".to_vec(),
     });
-    let mut reader = Cursor::new([put.clone(), delete].concat());
+    let mut reader = Cursor::new([put.as_slice(), delete.as_slice()].concat());
 
-    let (record, offset) = Storage::read_next_record(&mut reader)?.unwrap();
-    assert_eq!(offset, 0);
+    let (record, offset, len) = Storage::read_next_record(&mut reader)?.unwrap();
+    assert_eq!((offset, len), (0, put.len()));
     match record {
         Record::Put { key, value } => {
             assert_eq!(key, b"key");
@@ -151,8 +216,8 @@ fn read_next_record_decodes_records_and_tracks_offsets() -> io::Result<()> {
         _ => panic!("expected Put record"),
     }
 
-    let (record, offset) = Storage::read_next_record(&mut reader)?.unwrap();
-    assert_eq!(offset, put.len() as u64);
+    let (record, offset, len) = Storage::read_next_record(&mut reader)?.unwrap();
+    assert_eq!((offset, len), (put.len() as u64, delete.len()));
     match record {
         Record::Delete { key } => assert_eq!(key, b"key"),
         _ => panic!("expected Delete record"),
@@ -329,9 +394,15 @@ fn compact_keeps_only_latest_live_records() -> io::Result<()> {
     let size_before = std::fs::metadata(&log.path)?.len();
     db.compact()?;
 
-    // Only two put records should remain: name=Tom (20 bytes) and role=Engineer (25 bytes)
     assert!(std::fs::metadata(&log.path)?.len() < size_before);
-    assert_eq!(std::fs::metadata(&log.path)?.len(), 45);
+    let mut reader = std::fs::File::open(&log.path)?;
+    for _ in 0..2 {
+        assert!(matches!(
+            Storage::read_next_record(&mut reader)?,
+            Some((Record::Put { .. }, _, _))
+        ));
+    }
+    assert!(Storage::read_next_record(&mut reader)?.is_none());
     assert_eq!(db.get(b"name")?, Some(b"Tom".to_vec()));
     assert_eq!(db.get(b"age")?, None);
     assert_eq!(db.get(b"role")?, Some(b"Engineer".to_vec()));
@@ -352,7 +423,6 @@ fn reopen_and_write_after_compact() -> io::Result<()> {
 
     db.compact()?;
 
-    // Only two put records should remain: name=Tom (20 bytes) and role=Engineer (25 bytes)
     db.put(b"name", b"John")?;
     db.put(b"role", b"Architect")?;
 

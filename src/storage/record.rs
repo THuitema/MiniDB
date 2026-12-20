@@ -1,46 +1,95 @@
 use super::Storage;
+use prost::Message;
+use proto::record::Operation;
 use std::io::{self, ErrorKind};
 
+mod proto {
+    include!(concat!(env!("OUT_DIR"), "/storage.rs"));
+}
+
 const CRC32_BYTES: usize = 4;
-const OP_BYTES: usize = 1;
 const LEN_BYTES: usize = 4;
 pub(super) const MAX_BYTES: usize = 4096;
-pub(super) const HEADER_LEN: usize = CRC32_BYTES + OP_BYTES + 2 * LEN_BYTES;
+pub(super) const HEADER_LEN: usize = CRC32_BYTES + LEN_BYTES;
+const MAX_PAYLOAD_BYTES: usize = 2 * MAX_BYTES + 32;
 
-/*
-Record byte format
-Put:    <crc32: u32><op: u8 = 0><key_len: u32><value_len: u32><key bytes><value bytes>
-Delete: <crc32: u32><op: u8 = 1><key_len: u32><value_len: u32 = 0><key bytes>
-*/
 pub(super) enum Record {
     Put { key: Vec<u8>, value: Vec<u8> },
     Delete { key: Vec<u8> },
 }
 
+impl From<&Record> for proto::Record {
+    fn from(record: &Record) -> proto::Record {
+        let operation = match record {
+            Record::Put { key, value } => Operation::Put(proto::Put {
+                key: key.clone(),
+                value: value.clone(),
+            }),
+            Record::Delete { key } => Operation::Delete(proto::Delete { key: key.clone() }),
+        };
+
+        Self {
+            operation: Some(operation),
+        }
+    }
+}
+
+impl TryFrom<proto::Record> for Record {
+    type Error = io::Error;
+
+    fn try_from(record: proto::Record) -> io::Result<Self> {
+        match record.operation {
+            Some(Operation::Put(put)) => {
+                if put.key.len() > MAX_BYTES || put.value.len() > MAX_BYTES {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        "key or value exceeds size limit",
+                    ));
+                }
+
+                Ok(Record::Put {
+                    key: put.key,
+                    value: put.value,
+                })
+            }
+            Some(Operation::Delete(delete)) => {
+                if delete.key.len() > MAX_BYTES {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        "key exceeds size limit",
+                    ));
+                }
+
+                Ok(Record::Delete { key: delete.key })
+            }
+            None => Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "record is missing an operation",
+            )),
+        }
+    }
+}
+
 impl Storage {
     // Encodes record into byte format specified at top of file
     pub(super) fn encode_record(record: &Record) -> Vec<u8> {
-        let (op, key, value): (u8, &[u8], &[u8]) = match record {
-            Record::Put { key, value, .. } => (0, key, value),
-            Record::Delete { key } => (1, key, &[]),
-        };
+        let message = proto::Record::from(record);
+        let payload = message.encode_to_vec();
 
-        let mut bytes =
-            Vec::with_capacity(CRC32_BYTES + OP_BYTES + 2 * LEN_BYTES + key.len() + value.len());
-        bytes.extend_from_slice(&[0; CRC32_BYTES]); // compute checksum after putting values in buffer
-        bytes.push(op);
-        bytes.extend_from_slice(&(key.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&(value.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(key);
-        bytes.extend_from_slice(value);
+        let mut bytes = Vec::with_capacity(HEADER_LEN + payload.len());
 
+        bytes.extend_from_slice(&[0; CRC32_BYTES]);
+        bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&payload);
+
+        // compute and write checksum
         let checksum = crc32fast::hash(&bytes[CRC32_BYTES..]);
         bytes[..CRC32_BYTES].copy_from_slice(&checksum.to_le_bytes());
         bytes
     }
 
-    // Parses bytes for checksum, op, key_len, value_len
-    pub(super) fn decode_header(bytes: &[u8]) -> io::Result<(u32, u8, usize, usize)> {
+    // Returns (checksum, payload_len) fields of record header
+    pub(super) fn decode_header(bytes: &[u8]) -> io::Result<(u32, usize)> {
         if bytes.len() < HEADER_LEN {
             return Err(io::Error::new(
                 ErrorKind::UnexpectedEof,
@@ -50,34 +99,23 @@ impl Storage {
 
         let checksum = u32::from_le_bytes(bytes[..CRC32_BYTES].try_into().unwrap());
 
-        let op = bytes[CRC32_BYTES];
-        if op != 0 && op != 1 {
+        let payload_len =
+            u32::from_le_bytes(bytes[CRC32_BYTES..HEADER_LEN].try_into().unwrap()) as usize;
+        if payload_len > MAX_PAYLOAD_BYTES {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
-                "invalid operation code",
+                "payload exceeds size limit",
             ));
         }
 
-        let key_len_offset = CRC32_BYTES + OP_BYTES;
-        let value_len_offset = key_len_offset + LEN_BYTES;
-        let key_len =
-            Self::decode_len(bytes[key_len_offset..value_len_offset].try_into().unwrap())?;
-        let value_len = Self::decode_len(bytes[value_len_offset..HEADER_LEN].try_into().unwrap())?;
-        if op == 1 && value_len != 0 {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "delete record has a value",
-            ));
-        }
-
-        Ok((checksum, op, key_len, value_len))
+        Ok((checksum, payload_len))
     }
 
     // Parses bytes into a Record, while verifying checksum
     pub(super) fn decode_record(bytes: &[u8]) -> io::Result<Record> {
-        let (checksum_field, op, key_len, value_len) = Self::decode_header(bytes)?;
+        let (checksum_field, payload_len) = Self::decode_header(bytes)?;
 
-        let record_len = HEADER_LEN + key_len + value_len;
+        let record_len = HEADER_LEN + payload_len;
 
         if bytes.len() < record_len {
             return Err(io::Error::new(
@@ -101,34 +139,9 @@ impl Storage {
             ));
         }
 
-        // Read key and value
-        let value_offset = HEADER_LEN + key_len;
-        let mut key: Vec<u8> = Vec::with_capacity(key_len);
-        key.extend_from_slice(&bytes[HEADER_LEN..value_offset]);
+        let message = proto::Record::decode(&bytes[HEADER_LEN..])
+            .map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
 
-        if op == 1 {
-            return Ok(Record::Delete { key });
-        } else {
-            let mut value: Vec<u8> = Vec::with_capacity(value_len);
-            value.extend_from_slice(&bytes[value_offset..]);
-            return Ok(Record::Put { key, value });
-        }
-    }
-
-    // converts a little-endian u32 to usize, while checking that it is less than the max length constraint
-    fn decode_len(bytes: [u8; LEN_BYTES]) -> io::Result<usize> {
-        let len = usize::try_from(u32::from_le_bytes(bytes)).map_err(|_| {
-            io::Error::new(
-                ErrorKind::InvalidData,
-                format!("Length size does not fit usize"),
-            )
-        })?;
-        if len > MAX_BYTES {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                format!("Length size exceeds limit"),
-            ));
-        }
-        Ok(len)
+        Record::try_from(message)
     }
 }

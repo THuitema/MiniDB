@@ -71,11 +71,10 @@ impl Storage {
 
         loop {
             match Self::read_next_record(&mut reader) {
-                Ok(Some((Record::Put { key, value }, record_offset))) => {
-                    let record_len = HEADER_LEN + key.len() + value.len();
-                    index.insert(key, (record_offset, record_len));
+                Ok(Some((Record::Put { key, .. }, offset, len))) => {
+                    index.insert(key, (offset, len));
                 }
-                Ok(Some((Record::Delete { key }, _))) => {
+                Ok(Some((Record::Delete { key }, _, _))) => {
                     index.remove(&key);
                 }
                 Ok(None) => break,
@@ -140,11 +139,11 @@ impl Storage {
             key: key.clone(),
             value: value.to_vec(),
         };
-        let record_offset = Self::append_record(&mut self.file, &record)?;
+
+        let location = Self::append_record(&mut self.file, &record)?;
 
         // update index after successfully writing the record
-        let record_len = HEADER_LEN + key.len() + value.len();
-        self.index.insert(key, (record_offset, record_len));
+        self.index.insert(key, location);
 
         Ok(())
     }

@@ -6,11 +6,7 @@ The storage engine in `src/storage/` supports `get`, `put` and `delete`.
 
 ## Append-only log
 
-This database engine writes key-value entries to disk. As the name suggests, entries are not overwritten. Instead, we append new records to the end of the log to reflect updates. Meanwhile, we maintain an in-memory hash index that maps a key to the byte offset of its associated record on disk.
-
-Record formats:
-- Put: `<crc32: u32><op: u8 = 0><key_len: u32><value_len: u32><key bytes><value bytes>`
-- Delete: `<crc32: u32><op: u8 = 1><key_len: u32><value_len: u32 = 0><key bytes>`
+This database engine writes key-value entries to disk. As the name suggests, entries are not overwritten. Instead, we append new records to the end of the log to reflect updates. Meanwhile, we maintain an in-memory hash index that maps a key to the byte offset and encoded length of its associated record on disk.
 
 This storage strategy allows for crash recovery. If our process terminates, `open()` sequentially scans the log file on disk to rebuild the hash index.
 
@@ -27,6 +23,13 @@ API:
 - `put(key, value)` - Inserts key and value into the database and hash index, overwriting an existing value if the key has already been written (doesn't actually overwrite the value on disk).
 - `delete(key)` -  "Removes" the key-value pair by appending a delete record to the log and removing the entry from the hash index. Returns the value if it exists.
 - `compact()` - Replaces the log file and hash index by removing all old, redundant put and delete records.
+
+### Record Format
+We use Protocol Buffers to define the record format for put and delete records, generating useful code to encode and decode records. See [storage.proto](proto/storage.proto).
+
+We wrap encoded protobuf messages with its length and checksum of the length and message:
+
+`<crc32: u32><payload_len: u32><Protobuf Record>`
 
 ### Experiment: Finding the optimal compaction frequency
 Given 1,000 unique keys and 10,000 random puts, how often should we call `compact()` to maximize write throughput while minimizing the log file size?
