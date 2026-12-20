@@ -26,15 +26,11 @@ impl Storage {
     // Creates new data file
     pub fn create(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
-        let file = match OpenOptions::new()
+        let file = OpenOptions::new()
             .read(true)
             .append(true)
             .create_new(true)
-            .open(path)
-        {
-            Err(e) => return Err(e),
-            Ok(file) => file,
-        };
+            .open(path)?;
 
         // Sync file to disk and parent directory
         file.sync_all()?;
@@ -56,10 +52,10 @@ impl Storage {
     // If any record fails to parse or has an invalid checksum, the whole operation fails
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
-        let mut file = match OpenOptions::new().read(true).append(true).open(path) {
-            Err(e) => return Err(e),
-            Ok(file) => file,
-        };
+        let mut file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(path)?;
 
         file.seek(std::io::SeekFrom::Start(0))?;
 
@@ -181,7 +177,7 @@ impl Storage {
 
                 Ok(Some(value))
             }
-            None => return Ok(None),
+            None => Ok(None),
         }
     }
 }

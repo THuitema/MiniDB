@@ -18,15 +18,11 @@ impl Storage {
         temp_path.push(".tmp");
         let temp_path = PathBuf::from(temp_path);
 
-        let mut compacted_file = match OpenOptions::new()
+        let mut compacted_file = OpenOptions::new()
             .read(true)
             .append(true)
             .create_new(true)
-            .open(&temp_path)
-        {
-            Err(e) => return Err(e),
-            Ok(file) => file,
-        };
+            .open(&temp_path)?;
 
         let mut compacted_index: HashMap<Vec<u8>, (u64, usize)> = HashMap::new();
 
