@@ -6,7 +6,7 @@ use std::{
 
 impl Storage {
     // Writes the record to the end of file, returning its offset and encoded length
-    pub(super) fn append_record(file: &mut File, record: &Record) -> io::Result<(u64, usize)> {
+    pub(super) fn append_record(file: &mut File, record: Record) -> io::Result<(u64, usize)> {
         let record_offset = file.seek(std::io::SeekFrom::End(0))?;
         let buffer = Self::encode_record(record);
 

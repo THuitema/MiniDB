@@ -13,19 +13,21 @@ pub(super) const MAX_BYTES: usize = 4096;
 pub(super) const HEADER_LEN: usize = CRC32_BYTES + LEN_BYTES;
 const MAX_PAYLOAD_BYTES: usize = 2 * MAX_BYTES + 32;
 
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 pub(super) enum Record {
     Put { key: Vec<u8>, value: Vec<u8> },
     Delete { key: Vec<u8> },
 }
 
-impl From<&Record> for proto::Record {
-    fn from(record: &Record) -> proto::Record {
+impl From<Record> for proto::Record {
+    fn from(record: Record) -> proto::Record {
         let operation = match record {
-            Record::Put { key, value } => Operation::Put(proto::Put {
-                key: key.clone(),
-                value: value.clone(),
-            }),
-            Record::Delete { key } => Operation::Delete(proto::Delete { key: key.clone() }),
+            Record::Put { key, value } => {
+                Operation::Put(proto::Put { key, value })
+            }
+            Record::Delete { key } => {
+                Operation::Delete(proto::Delete { key })
+            }
         };
 
         Self {
@@ -72,15 +74,15 @@ impl TryFrom<proto::Record> for Record {
 
 impl Storage {
     // Encodes record into byte format specified at top of file
-    pub(super) fn encode_record(record: &Record) -> Vec<u8> {
+    pub(super) fn encode_record(record: Record) -> Vec<u8> {
         let message = proto::Record::from(record);
-        let payload = message.encode_to_vec();
+        let payload_len = message.encoded_len();
 
-        let mut bytes = Vec::with_capacity(HEADER_LEN + payload.len());
+        let mut bytes = Vec::with_capacity(HEADER_LEN + payload_len);
 
         bytes.extend_from_slice(&[0; CRC32_BYTES]);
-        bytes.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&payload);
+        bytes.extend_from_slice(&(payload_len as u32).to_le_bytes());
+        message.encode(&mut bytes).unwrap();
 
         // compute and write checksum
         let checksum = crc32fast::hash(&bytes[CRC32_BYTES..]);

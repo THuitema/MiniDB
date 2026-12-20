@@ -41,7 +41,7 @@ impl Storage {
                             value,
                         };
                         let new_record_location =
-                            Self::append_record(&mut compacted_file, &new_record)?;
+                            Self::append_record(&mut compacted_file, new_record)?;
                         compacted_index.insert(key, new_record_location);
                     }
                 }

@@ -48,7 +48,7 @@ fn encode_put_record() {
         key: b"key".to_vec(),
         value: b"value".to_vec(),
     };
-    let bytes = Storage::encode_record(&record);
+    let bytes = Storage::encode_record(record);
 
     assert_eq!(bytes, frame(b"\x0a\x0c\x0a\x03key\x12\x05value"));
 }
@@ -58,7 +58,7 @@ fn encode_delete_record() {
     let record = Record::Delete {
         key: b"key".to_vec(),
     };
-    let bytes = Storage::encode_record(&record);
+    let bytes = Storage::encode_record(record);
 
     assert_eq!(bytes, frame(b"\x12\x05\x0a\x03key"));
 }
@@ -68,7 +68,7 @@ fn decode_record_rejects_bad_header_and_short_payload() {
     let record = Record::Delete {
         key: b"key".to_vec(),
     };
-    let bytes = Storage::encode_record(&record);
+    let bytes = Storage::encode_record(record);
 
     assert_eq!(
         Storage::decode_record(&bytes[..HEADER_LEN - 1])
@@ -127,7 +127,7 @@ fn rejects_oversized_fields_within_payload_limit() {
         },
         Record::Delete { key: oversized },
     ] {
-        let bytes = Storage::encode_record(&record);
+        let bytes = Storage::encode_record(record);
         Storage::decode_header(&bytes).unwrap();
         assert_eq!(
             Storage::decode_record(&bytes).err().unwrap().kind(),
@@ -172,24 +172,9 @@ fn decode_encode_roundtrip() -> io::Result<()> {
     ];
 
     for record in records {
-        let bytes = Storage::encode_record(&record);
+        let bytes = Storage::encode_record(record.clone());
         let decoded = Storage::decode_record(&bytes)?;
-        match (record, decoded) {
-            (
-                Record::Put { key, value },
-                Record::Put {
-                    key: decoded_key,
-                    value: decoded_value,
-                },
-            ) => {
-                assert_eq!(decoded_key, key);
-                assert_eq!(decoded_value, value);
-            }
-            (Record::Delete { key }, Record::Delete { key: decoded_key }) => {
-                assert_eq!(decoded_key, key);
-            }
-            _ => panic!("decoded record has the wrong operation"),
-        }
+        assert_eq!(decoded, record);
     }
 
     Ok(())
@@ -197,11 +182,11 @@ fn decode_encode_roundtrip() -> io::Result<()> {
 
 #[test]
 fn read_next_record_decodes_records_and_tracks_offsets() -> io::Result<()> {
-    let put = Storage::encode_record(&Record::Put {
+    let put = Storage::encode_record(Record::Put {
         key: b"key".to_vec(),
         value: b"value".to_vec(),
     });
-    let delete = Storage::encode_record(&Record::Delete {
+    let delete = Storage::encode_record(Record::Delete {
         key: b"key".to_vec(),
     });
     let mut reader = Cursor::new([put.as_slice(), delete.as_slice()].concat());
@@ -228,7 +213,7 @@ fn read_next_record_decodes_records_and_tracks_offsets() -> io::Result<()> {
 
 #[test]
 fn read_next_record_rejects_partial_records_and_bad_checksum() {
-    let bytes = Storage::encode_record(&Record::Put {
+    let bytes = Storage::encode_record(Record::Put {
         key: b"key".to_vec(),
         value: b"value".to_vec(),
     });
@@ -443,7 +428,7 @@ fn open_rejects_partial_record() -> io::Result<()> {
 
     // The record declares a 5-byte value, but the last 3 bytes are missing
     let mut file = std::fs::OpenOptions::new().append(true).open(&log.path)?;
-    let record = Storage::encode_record(&Record::Put {
+    let record = Storage::encode_record(Record::Put {
         key: b"lost".to_vec(),
         value: b"abcde".to_vec(),
     });

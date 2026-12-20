@@ -136,7 +136,7 @@ impl Storage {
             value: value.to_vec(),
         };
 
-        let location = Self::append_record(&mut self.file, &record)?;
+        let location = Self::append_record(&mut self.file, record)?;
 
         // update index after successfully writing the record
         self.index.insert(key, location);
@@ -170,7 +170,7 @@ impl Storage {
 
                 // write delete record
                 let delete_record = Record::Delete { key: key.to_vec() };
-                Self::append_record(&mut self.file, &delete_record)?;
+                Self::append_record(&mut self.file, delete_record)?;
 
                 // remove from index
                 self.index.remove(key);
