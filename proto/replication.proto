@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package replication;
+
+message Message {
+  oneof payload {
+    Subscribe subscribe = 1;
+    Replicate replicate = 2;
+    Ack ack = 3;
+  }
+}
+
+message Subscribe {
+    uint64 last_applied = 1;
+}
+
+message Replicate {
+  uint64 sequence_number = 1;
+
+  oneof operation {
+    Put put = 2;
+    Delete delete = 3;
+  }
+}
+
+message Put {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+message Delete {
+  bytes key = 1;
+}
+
+message Ack {
+  uint64 sequence_number = 1;
+}
