@@ -32,7 +32,7 @@ impl<S: Read + Write> Connection<S> {
         bytes.extend_from_slice(&(payload_len as u32).to_le_bytes());
         message.encode(&mut bytes).unwrap();
         
-        self.stream.write_all(&message.encode_to_vec())
+        self.stream.write_all(&bytes)
     }
 
     pub fn receive(&mut self) -> io::Result<Option<proto::Message>> {
