@@ -23,6 +23,18 @@ pub struct Storage {
 }
 
 impl Storage {
+    // Creates a new storage file if no file exists at the path, 
+    // otherwise opens the existing file and builds an index
+    pub fn open_or_create(path: impl AsRef<Path>) -> io::Result<Self> {
+        let path = path.as_ref();
+
+        match Self::create(path) {
+            Ok(storage) => Ok(storage),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Self::open(path),
+            Err(e) => Err(e)
+        }
+    }
+
     // Creates new data file
     pub fn create(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
