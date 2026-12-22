@@ -2,55 +2,53 @@ mod storage;
 
 use storage::Storage;
 use std::path::PathBuf;
-use std::net::{IpAddr, SocketAddr};
-use clap::Parser;
-
+use std::net::SocketAddr;
+use clap::{Parser, Subcommand};
 #[derive(Parser)]
 struct Cli {
-    #[arg(short, long)]
-    db: PathBuf,
+    #[command(subcommand)]
+    role: Role
+}
 
-    #[arg(long)]
-    ip: IpAddr,
+#[derive(Subcommand)]
+enum Role {
+    Leader {
+        #[arg(short, long)]
+        db: PathBuf,
 
-    #[arg(long)]
-    port: u16,
+        #[arg(short, long)]
+        addr: SocketAddr,
+    },
+    Follower {
+        #[arg(short, long)]
+        db: PathBuf,
 
-    #[arg(long, requires = "leader_port")]
-    leader_ip: Option<IpAddr>,
+        #[arg(short, long)]
+        addr: SocketAddr,
 
-    #[arg(long, requires = "leader_ip")]
-    leader_port: Option<u16>,
+        #[arg(short, long)]
+        leader_addr: SocketAddr
+    }
 }
 
 fn main() -> anyhow::Result<()> {
     let args = Cli::parse();
-    let addr = SocketAddr::new(args.ip, args.port);
 
-    let db: Storage = Storage::open_or_create(args.db)?;
-
-    match (args.leader_ip, args.leader_port) {
-        (Some(leader_ip), Some(leader_port)) => start_follower(),
-        _ => start_leader(),
+    match args.role {
+        Role::Leader { db, addr } => {
+            println!("Starting leader");
+            let db: Storage = Storage::open_or_create(db)?;
+        },
+        Role::Follower { db, addr, leader_addr } => {
+            println!("Starting follower");
+            let db: Storage = Storage::open_or_create(db)?;
+        }
     }
 
     Ok(())
 }
 
-fn start_leader() {
-
-}
-
-fn start_follower() {
-
-}
-
 /*
-Command line args:
---db : file path, required to call Storage::create()
---addr : required, IP:port that this will listen on
---leader : optional, denotes addr of leader node to connect to
-
 Leader:
 1. Open or create its DB
 2. Start listening on TCP & wait for incoming connections
