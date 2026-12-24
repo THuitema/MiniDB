@@ -1,6 +1,5 @@
-mod storage;
-
-use storage::Storage;
+use mini_db::Storage;
+use mini_db::replication::{Leader, Follower};
 use std::path::PathBuf;
 use std::net::SocketAddr;
 use clap::{Parser, Subcommand};
@@ -24,9 +23,6 @@ enum Role {
         db: PathBuf,
 
         #[arg(short, long)]
-        addr: SocketAddr,
-
-        #[arg(short, long)]
         leader_addr: SocketAddr
     }
 }
@@ -38,10 +34,14 @@ fn main() -> anyhow::Result<()> {
         Role::Leader { db, addr } => {
             println!("Starting leader");
             let db: Storage = Storage::open_or_create(db)?;
+            let mut leader = Leader::new(db);
+            leader.run(addr)?;
         },
-        Role::Follower { db, addr, leader_addr } => {
+        Role::Follower { db, leader_addr } => {
             println!("Starting follower");
             let db: Storage = Storage::open_or_create(db)?;
+            let mut follower = Follower::new(db);
+            follower.run(leader_addr)?;
         }
     }
 
@@ -49,12 +49,6 @@ fn main() -> anyhow::Result<()> {
 }
 
 /*
-Leader:
-1. Open or create its DB
-2. Start listening on TCP & wait for incoming connections
-3. Receive a Subscribe message from a follower --> Register & Retain
-4. Continue accepting connections 
-
 Follower:
 1. Open or create its DB
 2. Connect to leader
