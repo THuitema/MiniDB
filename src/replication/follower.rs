@@ -20,6 +20,8 @@ impl Follower {
         let message = Message::subscribe(0);
         leader.send(&message)?;
 
+        println!("Subscribed to leader!");
+
         while let Some(message) = leader.receive()? {
             match message.payload {
                 _ => {

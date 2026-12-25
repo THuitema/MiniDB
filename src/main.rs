@@ -47,11 +47,3 @@ fn main() -> anyhow::Result<()> {
 
     Ok(())
 }
-
-/*
-Follower:
-1. Open or create its DB
-2. Connect to leader
-3. Send a subscribe message
-4. Wait for incoming messages from leader
-*/
