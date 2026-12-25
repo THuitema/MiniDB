@@ -22,12 +22,8 @@ impl Follower {
 
         println!("Subscribed to leader!");
 
-        while let Some(message) = leader.receive()? {
-            match message.payload {
-                _ => {
-                    println!("Unimplemented!");
-                }
-            }
+        while let Some(_message_) = leader.receive()? {
+            println!("Unimplemented!");
         }
 
         println!("Leader disconnected");
