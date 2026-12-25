@@ -4,6 +4,22 @@ A Rust project for a small database as I study Designing Data-Intensive Applicat
 
 The storage engine in `src/storage/` supports `get`, `put` and `delete`.
 
+## Starting database replicas
+
+Start the leader:
+
+```sh
+cargo run -- leader --db [FILE PATH] --addr [IP:PORT]
+```
+
+Once the leader is listening, start follower(s):
+
+```sh
+cargo run -- follower --db [FILE PATH] --leader-addr [IP:PORT]
+```
+
+Use a separate `--db` file for each process. Each follower's `--leader-addr` must match the leader's `--addr`.
+
 ## Append-only log
 
 This database engine writes key-value entries to disk. As the name suggests, entries are not overwritten. Instead, we append new records to the end of the log to reflect updates. Meanwhile, we maintain an in-memory hash index that maps a key to the byte offset and encoded length of its associated record on disk.
