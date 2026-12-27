@@ -7,6 +7,8 @@ message Message {
     Subscribe subscribe = 1;
     Replicate replicate = 2;
     Ack ack = 3;
+    ClientRequest request = 4;
+    ClientResponse response = 5;
   }
 }
 
@@ -23,6 +25,22 @@ message Replicate {
   }
 }
 
+message Ack {
+  uint64 sequence_number = 1;
+}
+
+message ClientRequest {
+  oneof operation {
+    Get get = 1;
+    Put put = 2;
+    Delete delete = 3;
+  }
+}
+
+message Get {
+  bytes key = 1;
+}
+
 message Put {
   bytes key = 1;
   bytes value = 2;
@@ -32,6 +50,23 @@ message Delete {
   bytes key = 1;
 }
 
-message Ack {
-  uint64 sequence_number = 1;
+message ClientResponse {
+  oneof result {
+    Success success = 1;
+    Value value = 2;
+    NotFound not_found = 3;
+    Error error = 4;
+  } 
+}
+
+message Success {}
+
+message Value {
+  bytes value = 1;
+}
+
+message NotFound {}
+
+message Error {
+  string message = 1;
 }

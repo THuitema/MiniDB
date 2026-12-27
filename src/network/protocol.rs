@@ -1,6 +1,7 @@
-use proto::{Message, Subscribe, Replicate, Ack, Put, Delete};
+use proto::{Message, Subscribe, Replicate, Ack, Put, Delete, ClientResponse};
 use proto::message::Payload;
 use proto::replicate::Operation;
+use proto::client_response::Result;
 
 pub(super) mod proto {
     include!(concat!(env!("OUT_DIR"), "/replication.rs"));
@@ -23,5 +24,25 @@ impl Message {
     pub fn replicate_delete(sequence_number: u64, key: Vec<u8>) -> Self {
         let op = Operation::Delete(Delete { key });
         Message { payload: Some(Payload::Replicate(Replicate { sequence_number, operation: Some(op) })) }
+    }
+
+    pub fn response_success() -> Self {
+        let result = Result::Success(proto::Success {});
+        Message { payload: Some(Payload::Response(ClientResponse { result: Some(result) }))}
+    }
+
+    pub fn response_value(value: Vec<u8>) -> Self {
+        let result = Result::Value(proto::Value { value });
+        Message { payload: Some(Payload::Response(ClientResponse { result: Some(result) }))}
+    }
+
+    pub fn response_not_found() -> Self {
+        let result = Result::NotFound(proto::NotFound {});
+        Message { payload: Some(Payload::Response(ClientResponse { result: Some(result) }))}
+    }
+
+    pub fn response_error(message: String) -> Self {
+        let result = Result::Error(proto::Error { message });
+        Message { payload: Some(Payload::Response(ClientResponse { result: Some(result) }))}
     }
 }

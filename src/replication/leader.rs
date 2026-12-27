@@ -1,7 +1,7 @@
 use std::io;
 use std::net::{TcpListener, TcpStream, SocketAddr};
 use crate::storage::Storage;
-use crate::network::{Connection, Payload};
+use crate::network::{ClientRequest, Connection, Message, Operation, Payload};
 
 pub struct Leader {
     storage: Storage,
@@ -13,7 +13,7 @@ impl Leader {
         Self { storage, followers: Vec::new() }
     }
 
-    // Listen for incoming connections from followers
+    // Listen for incoming connections from followers and requests from clients
     pub fn run(&mut self, addr: SocketAddr) -> io::Result<()> {
         let listener = TcpListener::bind(addr)?;
 
@@ -22,23 +22,20 @@ impl Leader {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
-                    if let Err(e) = self.add_follower(stream) {
-                        eprintln!("Failed to add follower: {e}")
+                    if let Err(e) = self.handle_connection(stream) {
+                        eprintln!("Connection error: {e}");
                     }
                 },
                 Err(e) => {
-                    eprintln!("Failed to accept connection: {e}")
+                    eprintln!("Failed to accept connection: {e}");
                 }
             }
         }
         Ok(())
     }
 
-    // Receive and validate subscribe message from stream
-    fn add_follower(&mut self, stream: TcpStream) -> io::Result<()> {
-        let follower_addr = stream.peer_addr()?;
+    fn handle_connection(&mut self, stream: TcpStream) -> io::Result<()> {
         let mut connection = Connection::new(stream);
-
         let message = connection.receive()?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::UnexpectedEof,
@@ -48,20 +45,73 @@ impl Leader {
 
         match message.payload {
             Some(Payload::Subscribe(subscribe)) => {
-                self.followers.push(connection);
-                println!(
-                    "Added follower {follower_addr} with last applied={}", 
-                    subscribe.last_applied
-                );
+                self.add_follower(connection, subscribe.last_applied);
+                return Ok(())
+            },
+            Some(Payload::Request(request)) => {
+                return self.handle_client(&mut connection, request)
             },
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "expected Subscribe message",
                 ))
+            }                       
+        }
+    }
+
+    fn handle_client(&mut self, connection: &mut Connection<TcpStream>, request: ClientRequest) -> io::Result<()> {
+        let response = self.process_request(request);
+        connection.send(&response)
+    }
+
+    fn process_request(&mut self, request: ClientRequest) -> Message {
+        match request.operation {
+            Some(Operation::Get(get)) => {
+                match self.get(get.key) {
+                    Ok(Some(value)) => Message::response_value(value),
+                    Ok(None) => Message::response_not_found(),
+                    Err(e) => Message::response_error(e.to_string())
+                }
+            },
+            Some(Operation::Put(put)) => {
+                match self.put(put.key, put.value) {
+                    Ok(()) => Message::response_success(),
+                    Err(e) => Message::response_error(e.to_string())
+                }
+            },
+            Some(Operation::Delete(delete)) => {
+                match self.delete(delete.key) {
+                    Ok(Some(value)) => Message::response_value(value),
+                    Ok(None) => Message::response_not_found(),
+                    Err(e) => Message::response_error(e.to_string())
+                }
+            }
+            None => {
+                Message::response_error("Invalid request".to_string())
             }
         }
+    }
 
-        Ok(())
+    fn get(&mut self, key: impl AsRef<[u8]>) -> io::Result<Option<Vec<u8>>> {
+        self.storage.get(key)
+    }
+
+    fn put(&mut self, key: impl Into<Vec<u8>>, value: impl AsRef<[u8]>) -> io::Result<()> {
+        self.storage.put(key, value)
+        // TODO: replicate
+    }
+
+    fn delete(&mut self, key: impl AsRef<[u8]>) -> io::Result<Option<Vec<u8>>> {
+        self.storage.delete(key)
+        // TODO: replicate
+    }
+
+    // Receive and validate subscribe message from stream
+    fn add_follower(&mut self, connection: Connection<TcpStream>, last_applied: u64) {
+        self.followers.push(connection);
+        println!("Added follower with last applied={last_applied}");
+
+        // TODO: Catch up the follower
     }
 }
