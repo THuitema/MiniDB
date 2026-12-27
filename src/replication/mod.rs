@@ -1,8 +1,8 @@
-mod leader;
 mod follower;
+mod leader;
 
-pub use leader::Leader;
 pub use follower::Follower;
+pub use leader::Leader;
 
 #[cfg(test)]
 mod tests;

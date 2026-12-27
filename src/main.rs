@@ -1,15 +1,15 @@
 mod shell;
 
-use mini_db::{Storage, Leader, Follower, Client};
-use std::path::PathBuf;
-use std::net::SocketAddr;
 use clap::{Parser, Subcommand};
+use mini_db::{Client, Follower, Leader, Storage};
 use shell::run_shell;
+use std::net::SocketAddr;
+use std::path::PathBuf;
 
 #[derive(Parser)]
 struct Cli {
     #[command(subcommand)]
-    role: Role
+    role: Role,
 }
 
 #[derive(Subcommand)]
@@ -26,12 +26,12 @@ enum Role {
         db: PathBuf,
 
         #[arg(short, long)]
-        leader_addr: SocketAddr
+        leader_addr: SocketAddr,
     },
     Client {
         #[arg(short, long)]
-        addr: SocketAddr
-    }
+        addr: SocketAddr,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -43,13 +43,13 @@ fn main() -> anyhow::Result<()> {
             let db: Storage = Storage::open_or_create(db)?;
             let mut leader = Leader::new(db);
             leader.run(addr)?;
-        },
+        }
         Role::Follower { db, leader_addr } => {
             println!("Starting follower");
             let db: Storage = Storage::open_or_create(db)?;
             let mut follower = Follower::new(db);
             follower.run(leader_addr)?;
-        },
+        }
         Role::Client { addr } => {
             let client = Client::new(addr);
             run_shell(client)?;

@@ -1,17 +1,20 @@
-use std::io;
-use std::net::{TcpListener, TcpStream, SocketAddr};
-use std::time::Duration;
-use crate::storage::Storage;
 use crate::network::{ClientRequest, Connection, Message, Operation, Payload};
+use crate::storage::Storage;
+use std::io;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::Duration;
 
 pub struct Leader {
     storage: Storage,
-    followers: Vec<Connection<TcpStream>>
+    followers: Vec<Connection<TcpStream>>,
 }
 
 impl Leader {
     pub fn new(storage: Storage) -> Self {
-        Self { storage, followers: Vec::new() }
+        Self {
+            storage,
+            followers: Vec::new(),
+        }
     }
 
     // Listen for incoming connections from followers and requests from clients
@@ -26,7 +29,7 @@ impl Leader {
                     if let Err(e) = self.handle_connection(stream) {
                         eprintln!("Connection error: {e}");
                     }
-                },
+                }
                 Err(e) => {
                     eprintln!("Failed to accept connection: {e}");
                 }
@@ -51,49 +54,41 @@ impl Leader {
             Some(Payload::Subscribe(subscribe)) => {
                 self.add_follower(connection, subscribe.last_applied);
                 Ok(())
-            },
-            Some(Payload::Request(request)) => {
-                self.handle_client(&mut connection, request)
-            },
-            _ => {
-                Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unexpected payload received",
-                ))
-            }                       
+            }
+            Some(Payload::Request(request)) => self.handle_client(&mut connection, request),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected payload received",
+            )),
         }
     }
 
-    fn handle_client(&mut self, connection: &mut Connection<TcpStream>, request: ClientRequest) -> io::Result<()> {
+    fn handle_client(
+        &mut self,
+        connection: &mut Connection<TcpStream>,
+        request: ClientRequest,
+    ) -> io::Result<()> {
         let response = self.process_request(request);
         connection.send(&response)
     }
 
     fn process_request(&mut self, request: ClientRequest) -> Message {
         match request.operation {
-            Some(Operation::Get(get)) => {
-                match self.get(get.key) {
-                    Ok(Some(value)) => Message::response_value(value),
-                    Ok(None) => Message::response_not_found(),
-                    Err(e) => Message::response_error(e.to_string())
-                }
+            Some(Operation::Get(get)) => match self.get(get.key) {
+                Ok(Some(value)) => Message::response_value(value),
+                Ok(None) => Message::response_not_found(),
+                Err(e) => Message::response_error(e.to_string()),
             },
-            Some(Operation::Put(put)) => {
-                match self.put(put.key, put.value) {
-                    Ok(()) => Message::response_success(),
-                    Err(e) => Message::response_error(e.to_string())
-                }
+            Some(Operation::Put(put)) => match self.put(put.key, put.value) {
+                Ok(()) => Message::response_success(),
+                Err(e) => Message::response_error(e.to_string()),
             },
-            Some(Operation::Delete(delete)) => {
-                match self.delete(delete.key) {
-                    Ok(Some(value)) => Message::response_value(value),
-                    Ok(None) => Message::response_not_found(),
-                    Err(e) => Message::response_error(e.to_string())
-                }
-            }
-            None => {
-                Message::response_error("Invalid request".to_string())
-            }
+            Some(Operation::Delete(delete)) => match self.delete(delete.key) {
+                Ok(Some(value)) => Message::response_value(value),
+                Ok(None) => Message::response_not_found(),
+                Err(e) => Message::response_error(e.to_string()),
+            },
+            None => Message::response_error("Invalid request".to_string()),
         }
     }
 

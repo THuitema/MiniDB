@@ -1,8 +1,8 @@
-mod storage;
+mod client;
 mod network;
 mod replication;
-mod client;
+mod storage;
 
-pub use storage::Storage;
-pub use replication::{Leader, Follower};
 pub use client::Client;
+pub use replication::{Follower, Leader};
+pub use storage::Storage;

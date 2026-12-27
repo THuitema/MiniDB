@@ -1,9 +1,9 @@
+use crate::network::{Connection, Message, Payload, ResponseResult};
 use std::io;
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
-use crate::network::{Connection, Message, ResponseResult, Payload};
 pub struct Client {
-    addr: SocketAddr
+    addr: SocketAddr,
 }
 
 impl Client {
@@ -59,7 +59,7 @@ impl Client {
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
 
         let mut node = Connection::new(stream);
-        
+
         node.send(&request)?;
 
         let response = node.receive()?.ok_or_else(|| {
@@ -70,14 +70,9 @@ impl Client {
         })?;
 
         match response.payload {
-            Some(Payload::Response(response)) => {
-                response.result.ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Invalid response"
-                    )
-                })
-            },
+            Some(Payload::Response(response)) => response
+                .result
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Invalid response")),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Expected a response message from server",

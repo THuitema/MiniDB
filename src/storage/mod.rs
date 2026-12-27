@@ -23,7 +23,7 @@ pub struct Storage {
 }
 
 impl Storage {
-    // Creates a new storage file if no file exists at the path, 
+    // Creates a new storage file if no file exists at the path,
     // otherwise opens the existing file and builds an index
     pub fn open_or_create(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
@@ -31,7 +31,7 @@ impl Storage {
         match Self::create(path) {
             Ok(storage) => Ok(storage),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => Self::open(path),
-            Err(e) => Err(e)
+            Err(e) => Err(e),
         }
     }
 
@@ -64,10 +64,7 @@ impl Storage {
     // If any record fails to parse or has an invalid checksum, the whole operation fails
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
-        let mut file = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .open(path)?;
+        let mut file = OpenOptions::new().read(true).append(true).open(path)?;
 
         file.seek(std::io::SeekFrom::Start(0))?;
 

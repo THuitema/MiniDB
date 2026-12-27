@@ -1,14 +1,11 @@
-mod protocol;
 mod connection;
+mod protocol;
 
 pub(crate) use connection::Connection;
 
 pub(crate) use protocol::proto::{
-    Message,
+    ClientRequest, Message, client_request::Operation, client_response::Result as ResponseResult,
     message::Payload,
-    ClientRequest,
-    client_request::Operation,
-    client_response::Result as ResponseResult
 };
 
 #[cfg(test)]

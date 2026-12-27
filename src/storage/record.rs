@@ -22,12 +22,8 @@ pub(super) enum Record {
 impl From<Record> for proto::Record {
     fn from(record: Record) -> proto::Record {
         let operation = match record {
-            Record::Put { key, value } => {
-                Operation::Put(proto::Put { key, value })
-            }
-            Record::Delete { key } => {
-                Operation::Delete(proto::Delete { key })
-            }
+            Record::Put { key, value } => Operation::Put(proto::Put { key, value }),
+            Record::Delete { key } => Operation::Delete(proto::Delete { key }),
         };
 
         Self {

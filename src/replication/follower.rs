@@ -1,7 +1,7 @@
-use std::net::{SocketAddr, TcpStream};
-use std::io;
-use crate::storage::Storage;
 use crate::network::{ClientRequest, Connection, Message, Operation, Payload};
+use crate::storage::Storage;
+use std::io;
+use std::net::{SocketAddr, TcpStream};
 
 pub struct Follower {
     storage: Storage,
@@ -35,40 +35,40 @@ impl Follower {
         Ok(())
     }
 
-    fn handle_message(&mut self, connection: &mut Connection<TcpStream>, message: Message) -> io::Result<()> {
+    fn handle_message(
+        &mut self,
+        connection: &mut Connection<TcpStream>,
+        message: Message,
+    ) -> io::Result<()> {
         match message.payload {
-            Some(Payload::Request(request)) => {
-                self.handle_client(connection, request)
-            },
-            _ => {
-                Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Unsupported message",
-                ))
-            }
+            Some(Payload::Request(request)) => self.handle_client(connection, request),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unsupported message",
+            )),
         }
     }
 
-    fn handle_client(&mut self, connection: &mut Connection<TcpStream>, request: ClientRequest) -> io::Result<()> {
+    fn handle_client(
+        &mut self,
+        connection: &mut Connection<TcpStream>,
+        request: ClientRequest,
+    ) -> io::Result<()> {
         let response = self.process_request(request);
         connection.send(&response)
     }
 
     fn process_request(&mut self, request: ClientRequest) -> Message {
         match request.operation {
-            Some(Operation::Get(get)) => {
-                match self.get(get.key) {
-                    Ok(Some(value)) => Message::response_value(value),
-                    Ok(None) => Message::response_not_found(),
-                    Err(e) => Message::response_error(e.to_string())
-                }
+            Some(Operation::Get(get)) => match self.get(get.key) {
+                Ok(Some(value)) => Message::response_value(value),
+                Ok(None) => Message::response_not_found(),
+                Err(e) => Message::response_error(e.to_string()),
             },
             Some(Operation::Put(_)) | Some(Operation::Delete(_)) => {
                 Message::response_error("Follower node is read-only".to_string())
-            },
-            _ => {
-                Message::response_error("Invalid request".to_string())
             }
+            _ => Message::response_error("Invalid request".to_string()),
         }
     }
 

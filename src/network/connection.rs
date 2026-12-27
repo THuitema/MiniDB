@@ -1,13 +1,13 @@
 use super::protocol::proto;
 use prost::Message;
-use std::io::{self, Read, Write, ErrorKind};
+use std::io::{self, ErrorKind, Read, Write};
 
 const LEN_BYTES: usize = 4;
 const HEADER_LEN: usize = LEN_BYTES;
 const MAX_BYTES: usize = 4096;
 const MAX_PAYLOAD_BYTES: usize = 2 * MAX_BYTES + 32;
 
-// Interface for sending and receiving protobuf messages over a generic stream (e.g. TcpStream) 
+// Interface for sending and receiving protobuf messages over a generic stream (e.g. TcpStream)
 pub struct Connection<S> {
     stream: S,
 }
@@ -31,16 +31,16 @@ impl<S: Read + Write> Connection<S> {
         let mut bytes = Vec::with_capacity(HEADER_LEN + payload_len);
         bytes.extend_from_slice(&(payload_len as u32).to_le_bytes());
         message.encode(&mut bytes).unwrap();
-        
+
         self.stream.write_all(&bytes)
     }
 
     pub fn receive(&mut self) -> io::Result<Option<proto::Message>> {
         let mut header = [0u8; HEADER_LEN];
         match self.stream.read_exact(&mut header[..1]) {
-            Ok(()) => {},
+            Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e)
+            Err(e) => return Err(e),
         }
 
         self.stream.read_exact(&mut header[1..])?;
