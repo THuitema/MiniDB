@@ -1,7 +1,7 @@
 mod protocol;
 mod connection;
 
-pub use connection::Connection;
+pub(crate) use connection::Connection;
 
 pub(crate) use protocol::proto::{
     Message,

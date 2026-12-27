@@ -1,8 +1,10 @@
-use mini_db::Storage;
-use mini_db::replication::{Leader, Follower};
+mod shell;
+
+use mini_db::{Storage, Leader, Follower, Client};
 use std::path::PathBuf;
 use std::net::SocketAddr;
 use clap::{Parser, Subcommand};
+
 #[derive(Parser)]
 struct Cli {
     #[command(subcommand)]
@@ -24,6 +26,10 @@ enum Role {
 
         #[arg(short, long)]
         leader_addr: SocketAddr
+    },
+    Client {
+        #[arg(short, long)]
+        addr: SocketAddr
     }
 }
 
@@ -42,6 +48,10 @@ fn main() -> anyhow::Result<()> {
             let db: Storage = Storage::open_or_create(db)?;
             let mut follower = Follower::new(db);
             follower.run(leader_addr)?;
+        },
+        Role::Client { addr } => {
+            let client = Client::new(addr);
+            // TODO
         }
     }
 
