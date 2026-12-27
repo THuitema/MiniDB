@@ -13,9 +13,9 @@ fn parse_command(input: &str) -> Result<Command<'_>, &'static str> {
     let args: Vec<&str> = input.split_whitespace().collect();
 
     match args.as_slice() {
-        ["get", key] => Ok(Command::Get(*key)),
-        ["put", key, value] => Ok(Command::Put(*key, *value)),
-        ["delete", key] => Ok(Command::Delete(*key)),
+        ["get", key] => Ok(Command::Get(key)),
+        ["put", key, value] => Ok(Command::Put(key, value)),
+        ["delete", key] => Ok(Command::Delete(key)),
         ["exit"] | ["quit"] => Ok(Command::Exit),
         [] => Ok(Command::Empty),
         _ => Err("Invalid command. Usage: get [KEY], put [KEY] [VALUE], delete [KEY], exit, quit."),
