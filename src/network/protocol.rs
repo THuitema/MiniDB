@@ -1,7 +1,9 @@
-use proto::{Message, Subscribe, Replicate, Ack, Put, Delete, ClientResponse};
+use proto::{Message, Subscribe, Replicate, Ack, Put, Delete, ClientResponse, ClientRequest};
 use proto::message::Payload;
 use proto::replicate::Operation;
 use proto::client_response::Result;
+
+use crate::network::protocol::proto::client_request;
 
 pub(super) mod proto {
     include!(concat!(env!("OUT_DIR"), "/replication.rs"));
@@ -24,6 +26,21 @@ impl Message {
     pub fn replicate_delete(sequence_number: u64, key: Vec<u8>) -> Self {
         let op = Operation::Delete(Delete { key });
         Message { payload: Some(Payload::Replicate(Replicate { sequence_number, operation: Some(op) })) }
+    }
+
+    pub fn request_get(key: Vec<u8>) -> Self {
+        let op = client_request::Operation::Get(proto::Get { key });
+        Message { payload: Some(Payload::Request(ClientRequest { operation: Some(op) }))}
+    }
+
+    pub fn request_put(key: Vec<u8>, value: Vec<u8>) -> Self {
+        let op = client_request::Operation::Put(proto::Put { key, value });
+        Message { payload: Some(Payload::Request(ClientRequest { operation: Some(op) }))}
+    }
+
+    pub fn request_delete(key: Vec<u8>) -> Self {
+        let op = client_request::Operation::Delete(proto::Delete { key });
+        Message { payload: Some(Payload::Request(ClientRequest { operation: Some(op) }))}
     }
 
     pub fn response_success() -> Self {
