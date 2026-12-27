@@ -1,5 +1,6 @@
 use std::io;
 use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
 use crate::network::{Connection, Message, ResponseResult, Payload};
 pub struct Client {
     addr: SocketAddr
@@ -54,6 +55,9 @@ impl Client {
     // Send request and return result from a valid response
     fn execute(&self, request: Message) -> io::Result<ResponseResult> {
         let stream = TcpStream::connect(self.addr)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+
         let mut node = Connection::new(stream);
         
         node.send(&request)?;

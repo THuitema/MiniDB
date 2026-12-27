@@ -1,5 +1,6 @@
 use std::io;
 use std::net::{TcpListener, TcpStream, SocketAddr};
+use std::time::Duration;
 use crate::storage::Storage;
 use crate::network::{ClientRequest, Connection, Message, Operation, Payload};
 
@@ -35,11 +36,14 @@ impl Leader {
     }
 
     fn handle_connection(&mut self, stream: TcpStream) -> io::Result<()> {
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+
         let mut connection = Connection::new(stream);
         let message = connection.receive()?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "follower disconnected before subscribing",
+                "node disconnected before subscribing",
             )
         })?;
 
