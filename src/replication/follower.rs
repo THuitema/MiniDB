@@ -58,7 +58,7 @@ impl Follower {
         connection.send(&response)
     }
 
-    fn process_request(&mut self, request: ClientRequest) -> Message {
+    pub(super) fn process_request(&mut self, request: ClientRequest) -> Message {
         match request.operation {
             Some(Operation::Get(get)) => match self.get(get.key) {
                 Ok(Some(value)) => Message::response_value(value),
