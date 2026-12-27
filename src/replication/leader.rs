@@ -43,7 +43,7 @@ impl Leader {
         let message = connection.receive()?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::UnexpectedEof,
-                "node disconnected before subscribing",
+                "peer disconnected before subscribing",
             )
         })?;
 
@@ -111,7 +111,7 @@ impl Leader {
         // TODO: replicate
     }
 
-    // Receive and validate subscribe message from stream
+    // Save follower and catch them up to current storage state
     fn add_follower(&mut self, connection: Connection<TcpStream>, last_applied: u64) {
         self.followers.push(connection);
         println!("Added follower with last applied={last_applied}");
