@@ -46,13 +46,13 @@ impl Leader {
         match message.payload {
             Some(Payload::Subscribe(subscribe)) => {
                 self.add_follower(connection, subscribe.last_applied);
-                return Ok(())
+                Ok(())
             },
             Some(Payload::Request(request)) => {
-                return self.handle_client(&mut connection, request)
+                self.handle_client(&mut connection, request)
             },
             _ => {
-                return Err(io::Error::new(
+                Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "unexpected payload received",
                 ))

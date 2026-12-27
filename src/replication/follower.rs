@@ -38,7 +38,7 @@ impl Follower {
     fn handle_message(&mut self, connection: &mut Connection<TcpStream>, message: Message) -> io::Result<()> {
         match message.payload {
             Some(Payload::Request(request)) => {
-                return self.handle_client(connection, request)
+                self.handle_client(connection, request)
             },
             _ => {
                 Err(io::Error::new(
