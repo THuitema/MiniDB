@@ -54,7 +54,7 @@ impl Leader {
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "expected Subscribe message",
+                    "unexpected payload received",
                 ))
             }                       
         }
