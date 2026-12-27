@@ -10,7 +10,7 @@ impl Client {
         Self { addr }
     }
 
-    pub fn get(&mut self, key: impl Into<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
+    pub fn get(&self, key: impl Into<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
         let message = Message::request_get(key.into());
 
         match self.execute(message)? {
@@ -24,7 +24,7 @@ impl Client {
         }
     }
 
-    pub fn put(&mut self, key: impl Into<Vec<u8>>, value: impl Into<Vec<u8>>) -> io::Result<()> {
+    pub fn put(&self, key: impl Into<Vec<u8>>, value: impl Into<Vec<u8>>) -> io::Result<()> {
         let message = Message::request_put(key.into(), value.into());
 
         match self.execute(message)? {
@@ -37,7 +37,7 @@ impl Client {
         }
     }
 
-    pub fn delete(&mut self, key: impl Into<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
+    pub fn delete(&self, key: impl Into<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
         let message = Message::request_delete(key.into());
 
         match self.execute(message)? {
@@ -52,7 +52,7 @@ impl Client {
     }
 
     // Send request and return result from a valid response
-    fn execute(&mut self, request: Message) -> io::Result<ResponseResult> {
+    fn execute(&self, request: Message) -> io::Result<ResponseResult> {
         let stream = TcpStream::connect(self.addr)?;
         let mut node = Connection::new(stream);
         

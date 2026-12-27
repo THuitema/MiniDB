@@ -4,6 +4,7 @@ use mini_db::{Storage, Leader, Follower, Client};
 use std::path::PathBuf;
 use std::net::SocketAddr;
 use clap::{Parser, Subcommand};
+use shell::run_shell;
 
 #[derive(Parser)]
 struct Cli {
@@ -51,7 +52,7 @@ fn main() -> anyhow::Result<()> {
         },
         Role::Client { addr } => {
             let client = Client::new(addr);
-            // TODO
+            run_shell(client)?;
         }
     }
 
