@@ -84,7 +84,7 @@ mod leader {
 
         let put2 = Message::request_put(b"k".to_vec(), b"v2".to_vec());
         leader.process_request(request(put2));
-        
+
         let get = Message::request_get(b"k".to_vec());
         assert_eq!(
             leader.process_request(request(get)),
@@ -100,7 +100,7 @@ mod leader {
         leader.process_request(request(put));
 
         let delete = Message::request_delete(b"k".to_vec());
-        
+
         assert_eq!(
             leader.process_request(request(delete)),
             Message::response_value(b"v".to_vec())
@@ -111,7 +111,7 @@ mod leader {
     fn delete_missing_key_returns_not_found() {
         let (_log, storage) = TestLog::create();
         let mut leader = Leader::new(storage);
-        
+
         let delete = Message::request_delete(b"k".to_vec());
         assert_eq!(
             leader.process_request(request(delete)),
@@ -129,7 +129,7 @@ mod leader {
     fn invalid_request_returns_error() {
         let (_log, storage) = TestLog::create();
         let mut leader = Leader::new(storage);
-        
+
         let request = ClientRequest { operation: None };
         assert_eq!(
             leader.process_request(request),
