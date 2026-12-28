@@ -30,13 +30,24 @@ Requires Rust, Cargo, and the Protocol Buffers compiler (protoc).
 cargo run -- leader --db leader.log --addr 127.0.0.0:8000
 ```
 
-The leader creates the database file if it doesn't exist, or reconstructs its in-memory index from an existing file.
+The leader node receives all writes to the database from clients. After storing writes locally, it replicates them to its followers. 
+
+### Start follower(s)
+```sh
+cargo run -- follower --db follower.log --leader-addr 127.0.0.1:8080
+```
+
+Follower nodes can subscribe to a leader to replicate data and serve client read requests.
+
+Note: each node must have its own `--db` file, and each follower's `--leader-addr` must match the leader's `--addr`.
 
 ### Start a client
 
 In a separate terminal, run:
 
+```sh
 cargo run -- client --addr 127.0.0.1:8080
+```
 
 Use the interactive shell to read and modify data:
 
@@ -62,15 +73,6 @@ mini-db> exit
 | put [KEY] [VALUE] | Insert or update a value |
 | delete [KEY] | Delete a key and return its previous value |
 | exit, quit | Exit the shell |
-
-### Start follower(s)
-```sh
-cargo run -- follower --db follower.log --leader-addr 127.0.0.1:8080
-```
-
-Followers can subscribe to a leader to replicate data and serve client read requests.
-
-Note: each node must have its own `--db` file, and each follower's `--leader-addr` must match the leader's `--addr`.
 
 ## Architecture
 ![System architecture](/miniDB_architecture.png)
