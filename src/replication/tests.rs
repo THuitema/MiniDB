@@ -35,14 +35,15 @@ mod leader {
         let mut leader = Leader::new(storage);
         let put = Message::request_put(b"k".to_vec(), b"v".to_vec());
 
+        let outcome = leader.process_request(request(put));
+        assert_eq!(outcome.response, Message::response_success());
         assert_eq!(
-            leader.process_request(request(put)),
-            Message::response_success()
+            outcome.replication,
+            Some(Message::replicate_put(0, b"k".to_vec(), b"v".to_vec()))
         );
-        assert_eq!(
-            leader.process_request(request(Message::request_get(b"k".to_vec()))),
-            Message::response_value(b"v".to_vec())
-        );
+        let outcome = leader.process_request(request(Message::request_get(b"k".to_vec())));
+        assert_eq!(outcome.response, Message::response_value(b"v".to_vec()));
+        assert_eq!(outcome.replication, None);
     }
 
     #[test]
@@ -51,16 +52,17 @@ mod leader {
         let mut leader = Leader::new(storage);
 
         let put = Message::request_put(b"k".to_vec(), b"v".to_vec());
+        let outcome = leader.process_request(request(put));
+        assert_eq!(outcome.response, Message::response_success());
         assert_eq!(
-            leader.process_request(request(put)),
-            Message::response_success()
+            outcome.replication,
+            Some(Message::replicate_put(0, b"k".to_vec(), b"v".to_vec()))
         );
 
         let get = Message::request_get(b"k".to_vec());
-        assert_eq!(
-            leader.process_request(request(get)),
-            Message::response_value(b"v".to_vec())
-        );
+        let outcome = leader.process_request(request(get));
+        assert_eq!(outcome.response, Message::response_value(b"v".to_vec()));
+        assert_eq!(outcome.replication, None);
     }
 
     #[test]
@@ -69,10 +71,9 @@ mod leader {
         let mut leader = Leader::new(storage);
         let get = Message::request_get(b"missing".to_vec());
 
-        assert_eq!(
-            leader.process_request(request(get)),
-            Message::response_not_found()
-        );
+        let outcome = leader.process_request(request(get));
+        assert_eq!(outcome.response, Message::response_not_found());
+        assert_eq!(outcome.replication, None);
     }
 
     #[test]
@@ -86,10 +87,9 @@ mod leader {
         leader.process_request(request(put2));
 
         let get = Message::request_get(b"k".to_vec());
-        assert_eq!(
-            leader.process_request(request(get)),
-            Message::response_value(b"v2".to_vec())
-        );
+        let outcome = leader.process_request(request(get));
+        assert_eq!(outcome.response, Message::response_value(b"v2".to_vec()));
+        assert_eq!(outcome.replication, None);
     }
 
     #[test]
@@ -101,9 +101,11 @@ mod leader {
 
         let delete = Message::request_delete(b"k".to_vec());
 
+        let outcome = leader.process_request(request(delete));
+        assert_eq!(outcome.response, Message::response_value(b"v".to_vec()));
         assert_eq!(
-            leader.process_request(request(delete)),
-            Message::response_value(b"v".to_vec())
+            outcome.replication,
+            Some(Message::replicate_delete(0, b"k".to_vec()))
         );
     }
 
@@ -113,16 +115,14 @@ mod leader {
         let mut leader = Leader::new(storage);
 
         let delete = Message::request_delete(b"k".to_vec());
-        assert_eq!(
-            leader.process_request(request(delete)),
-            Message::response_not_found()
-        );
+        let outcome = leader.process_request(request(delete));
+        assert_eq!(outcome.response, Message::response_not_found());
+        assert_eq!(outcome.replication, None);
 
         let get = Message::request_get(b"k".to_vec());
-        assert_eq!(
-            leader.process_request(request(get)),
-            Message::response_not_found()
-        );
+        let outcome = leader.process_request(request(get));
+        assert_eq!(outcome.response, Message::response_not_found());
+        assert_eq!(outcome.replication, None);
     }
 
     #[test]
@@ -131,10 +131,12 @@ mod leader {
         let mut leader = Leader::new(storage);
 
         let request = ClientRequest { operation: None };
+        let outcome = leader.process_request(request);
         assert_eq!(
-            leader.process_request(request),
+            outcome.response,
             Message::response_error("Invalid request".to_string())
         );
+        assert_eq!(outcome.replication, None);
     }
 }
 
@@ -168,18 +170,13 @@ mod follower {
 
     #[test]
     fn get_existing_key_returns_value() {
-        let (_log, storage) = TestLog::create();
-        let mut leader = Leader::new(storage);
-
-        let put = Message::request_put(b"k".to_vec(), b"v".to_vec());
-        assert_eq!(
-            leader.process_request(request(put)),
-            Message::response_success()
-        );
+        let (_log, mut storage) = TestLog::create();
+        storage.put("k", "v").unwrap();
+        let mut follower = Follower::new(storage);
 
         let get = Message::request_get(b"k".to_vec());
         assert_eq!(
-            leader.process_request(request(get)),
+            follower.process_request(request(get)),
             Message::response_value(b"v".to_vec())
         );
     }
@@ -187,11 +184,11 @@ mod follower {
     #[test]
     fn get_missing_key_returns_not_found() {
         let (_log, storage) = TestLog::create();
-        let mut leader = Leader::new(storage);
+        let mut follower = Follower::new(storage);
         let get = Message::request_get(b"missing".to_vec());
 
         assert_eq!(
-            leader.process_request(request(get)),
+            follower.process_request(request(get)),
             Message::response_not_found()
         );
     }

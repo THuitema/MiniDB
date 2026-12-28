@@ -4,9 +4,40 @@ use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
+const SEQ_NUM_PLACEHOLDER: u64 = 0; // temp value until we implement sequence numbers
+
 pub struct Leader {
     storage: Storage,
     followers: Vec<Connection<TcpStream>>,
+}
+
+pub(super) struct RequestOutcome {
+    pub(super) response: Message,
+    pub(super) replication: Option<Message>,
+}
+
+impl RequestOutcome {
+    fn response(response: Message) -> Self {
+        Self {
+            response,
+            replication: None,
+        }
+    }
+
+    fn with_replication(response: Message, replication: Message) -> Self {
+        Self { 
+            response, 
+            replication: Some(replication),
+        }
+    }
+
+    fn not_found() -> Self {
+        Self::response(Message::response_not_found())
+    }
+
+    fn error(message: impl ToString) -> Self {
+        Self::response(Message::response_error(message.to_string()))
+    }
 }
 
 impl Leader {
@@ -63,47 +94,68 @@ impl Leader {
         }
     }
 
+    // Process request and attempt to send response before any replication if necessary
     fn handle_client(
         &mut self,
         connection: &mut Connection<TcpStream>,
         request: ClientRequest,
     ) -> io::Result<()> {
-        let response = self.process_request(request);
-        connection.send(&response)
+        let outcome = self.process_request(request);
+
+        let result = connection.send(&outcome.response); 
+
+        if let Some(message) = outcome.replication {
+            self.replicate(message);
+        }
+
+        result
     }
 
-    pub(super) fn process_request(&mut self, request: ClientRequest) -> Message {
+    pub(super) fn process_request(&mut self, request: ClientRequest) -> RequestOutcome {
         match request.operation {
-            Some(Operation::Get(get)) => match self.get(get.key) {
-                Ok(Some(value)) => Message::response_value(value),
-                Ok(None) => Message::response_not_found(),
-                Err(e) => Message::response_error(e.to_string()),
-            },
-            Some(Operation::Put(put)) => match self.put(put.key, put.value) {
-                Ok(()) => Message::response_success(),
-                Err(e) => Message::response_error(e.to_string()),
-            },
-            Some(Operation::Delete(delete)) => match self.delete(delete.key) {
-                Ok(Some(value)) => Message::response_value(value),
-                Ok(None) => Message::response_not_found(),
-                Err(e) => Message::response_error(e.to_string()),
-            },
-            None => Message::response_error("Invalid request".to_string()),
+            Some(Operation::Get(get)) => self.process_get(get.key),
+            Some(Operation::Put(put)) => self.process_put(put.key, put.value),
+            Some(Operation::Delete(delete)) => self.process_delete(delete.key),
+            None => RequestOutcome::error("Invalid request"),
         }
     }
 
-    fn get(&mut self, key: impl AsRef<[u8]>) -> io::Result<Option<Vec<u8>>> {
-        self.storage.get(key)
+    // Respond with value if found
+    // No replication
+    fn process_get(&mut self, key: Vec<u8>) -> RequestOutcome {
+        match self.storage.get(key) {
+            Ok(Some(value)) => RequestOutcome::response(Message::response_value(value)),
+            Ok(None) => RequestOutcome::not_found(),
+            Err(e) => RequestOutcome::error(e),
+        }
     }
 
-    fn put(&mut self, key: impl Into<Vec<u8>>, value: impl AsRef<[u8]>) -> io::Result<()> {
-        self.storage.put(key, value)
-        // TODO: replicate
+    // Respond with success and replication message if written successfully
+    fn process_put(&mut self, key: Vec<u8>, value: Vec<u8>) -> RequestOutcome {
+        match self.storage.put(key.clone(), &value) {
+            Ok(()) => RequestOutcome::with_replication(
+                Message::response_success(), 
+                Message::replicate_put(SEQ_NUM_PLACEHOLDER, key, value)
+            ),
+            Err(e) => RequestOutcome::error(e),
+        }
     }
 
-    fn delete(&mut self, key: impl AsRef<[u8]>) -> io::Result<Option<Vec<u8>>> {
-        self.storage.delete(key)
-        // TODO: replicate
+    // Respond with value and replication message if deleted successfully
+    fn process_delete(&mut self, key: Vec<u8>) -> RequestOutcome {
+        match self.storage.delete(key.clone()) {
+            Ok(Some(value)) => RequestOutcome::with_replication(
+                Message::response_value(value),
+                Message::replicate_delete(SEQ_NUM_PLACEHOLDER, key),
+            ),
+            Ok(None) => RequestOutcome::not_found(),
+            Err(e) => RequestOutcome::error(e),
+        }
+    }
+
+    // Attempt to replicate message to each follower
+    fn replicate(&mut self, message: Message) {
+        todo!()
     }
 
     // Save follower and catch them up to current storage state
