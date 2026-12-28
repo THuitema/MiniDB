@@ -1,6 +1,12 @@
 use mini_db::Client;
 use std::{
-    io::{self, BufRead, BufReader}, net::SocketAddr, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::mpsc, thread::{self, spawn}, time::Duration,
+    io::{self, BufRead, BufReader},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
 struct TestLeader {
@@ -23,7 +29,7 @@ impl TestLeader {
         let (child, addr) = Self::spawn(&log, ([127, 0, 0, 1], 0).into())?;
         Ok(Self { child, log, addr })
     }
-    
+
     fn spawn(log: &Path, addr: SocketAddr) -> anyhow::Result<(Child, SocketAddr)> {
         let mut child = Command::new(env!("CARGO_BIN_EXE_mini-db"))
             .args(["leader", "--addr", &addr.to_string(), "--db"])
@@ -97,7 +103,7 @@ fn multiple_clients_can_put_get_and_delete() -> anyhow::Result<()> {
     let leader = TestLeader::start()?;
     let client1 = Client::new(leader.addr);
     let client2 = Client::new(leader.addr);
-    
+
     client1.put("x", "42")?;
     assert_eq!(client2.get("x")?, Some(b"42".to_vec()));
 
