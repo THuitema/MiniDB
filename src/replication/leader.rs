@@ -21,7 +21,7 @@ impl Leader {
     pub fn run(&mut self, addr: SocketAddr) -> io::Result<()> {
         let listener = TcpListener::bind(addr)?;
 
-        println!("Listening on {addr}");
+        println!("Listening on {}", listener.local_addr()?);
 
         for stream in listener.incoming() {
             match stream {
