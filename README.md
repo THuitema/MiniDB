@@ -1,27 +1,101 @@
 # mini-db
 
-A Rust project for a small database as I study Designing Data-Intensive Applications.
+A small key-value database written in Rust as a companion project to my reading of [Designing Data-Intensive Applications](https://dataintensive.net/).
 
+The goal of this project is to explore database engine internals and distributed systems by implementing some of the concepts discussed in the book. 
+
+## Feature Roadmap
+
+### Storage Engine
+- [x] Append-only log with in-memory hash index
+- [x] Index reconstruction on startup
+- [x] Single-file log compaction
+- [ ] Multi-file LSM tree storage and compaction
+
+### Replication
+- [x] Leader nodes supporting get, put, and delete operations
+- [x] Follower nodes supporting subscribe and get operations
+- [ ] Asynchronous single-leader replication
+- [ ] Follower recovery and catch-up
+
+### Application
+- [x] Interactive client shell that communicates to nodes via a TCP protocol
+- [ ] Concurrent client connections
+
+## Getting started
+Requires Rust, Cargo, and the Protocol Buffers compiler (protoc).
+
+### Start a leader
+```sh
+cargo run -- leader --db leader.log --addr 127.0.0.0:8000
+```
+
+The leader creates the database file if it doesn't exist, or reconstructs its in-memory index from an existing file.
+
+### Start a client
+
+In a separate terminal, run:
+
+cargo run -- client --addr 127.0.0.1:8080
+
+Use the interactive shell to read and modify data:
+
+```sh
+mini-db> put language Rust
+OK
+mini-db> get language
+Rust
+mini-db> put language Python
+OK
+mini-db> get language
+Python
+mini-db> delete language
+Python
+mini-db> get language
+(not found)
+mini-db> exit
+```
+
+| Command | Description |
+|---|---|
+| get [KEY] | Retrieve a value |
+| put [KEY] [VALUE] | Insert or update a value |
+| delete [KEY] | Delete a key and return its previous value |
+| exit, quit | Exit the shell |
+
+### Start follower(s)
+```sh
+cargo run -- follower --db follower.log --leader-addr 127.0.0.1:8080
+```
+
+Followers can subscribe to a leader to replicate data and serve client read requests.
+
+Note: each node must have its own `--db` file, and each follower's `--leader-addr` must match the leader's `--addr`.
+
+## Architecture
+![System architecture](/miniDB_architecture.png)
+
+## Network protocol
+The client and database nodes communicate over TCP using Protocol Buffers. See [replication.proto](proto/replication.proto) for message definitions.
+
+Each message is prefixed with its encoded length:
+`<payload_len: u32><Protobuf Message>`
+
+When a follower starts, it sends Subscribe message to the leader so it gets registered for future replication messages.
+
+Client requests contain a Get, Put, or Delete operation. The DB nodes respond with one of four possible results.
+
+| Response | Description |
+|---|---|
+| Success | Write completed successfully |
+| Value | Retrieved or deleted value |
+| NotFound | Key does not exist |
+| Error | Request could not be completed |
+
+## Storage engine
 The storage engine in `src/storage/` supports `get`, `put` and `delete`.
 
-## Starting database replicas
-
-Start the leader:
-
-```sh
-cargo run -- leader --db [FILE PATH] --addr [IP:PORT]
-```
-
-Once the leader is listening, start follower(s):
-
-```sh
-cargo run -- follower --db [FILE PATH] --leader-addr [IP:PORT]
-```
-
-Use a separate `--db` file for each process. Each follower's `--leader-addr` must match the leader's `--addr`.
-
-## Append-only log
-
+### Append-only log
 This database engine writes key-value entries to disk. As the name suggests, entries are not overwritten. Instead, we append new records to the end of the log to reflect updates. Meanwhile, we maintain an in-memory hash index that maps a key to the byte offset and encoded length of its associated record on disk.
 
 This storage strategy allows for crash recovery. If our process terminates, `open()` sequentially scans the log file on disk to rebuild the hash index.
@@ -61,3 +135,13 @@ cargo run --release --example compaction
 It's clear from the graphs that as we compact more frequently, write throughput decreases while average and peak file sizes decrease.
 
 Compacting every 2,000 writes seems like a good sweet spot before hitting diminishing returns on file size while throughput plummets.
+
+## Testing
+Most modules contain unit tests, typically present in a `tests.rs` file.
+
+Integration tests are stored in the `/tests` directory in the project root.
+
+Run all tests:
+```sh
+cargo test
+```
