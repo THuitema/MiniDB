@@ -25,8 +25,8 @@ impl RequestOutcome {
     }
 
     fn with_replication(response: Message, replication: Message) -> Self {
-        Self { 
-            response, 
+        Self {
+            response,
             replication: Some(replication),
         }
     }
@@ -102,7 +102,7 @@ impl Leader {
     ) -> io::Result<()> {
         let outcome = self.process_request(request);
 
-        let result = connection.send(&outcome.response); 
+        let result = connection.send(&outcome.response);
 
         if let Some(message) = outcome.replication {
             self.replicate(message);
@@ -134,8 +134,8 @@ impl Leader {
     fn process_put(&mut self, key: Vec<u8>, value: Vec<u8>) -> RequestOutcome {
         match self.storage.put(key.clone(), &value) {
             Ok(()) => RequestOutcome::with_replication(
-                Message::response_success(), 
-                Message::replicate_put(SEQ_NUM_PLACEHOLDER, key, value)
+                Message::response_success(),
+                Message::replicate_put(SEQ_NUM_PLACEHOLDER, key, value),
             ),
             Err(e) => RequestOutcome::error(e),
         }
@@ -156,15 +156,14 @@ impl Leader {
     // Attempt to replicate message to each follower
     // If a send fails, the follower is dropped
     fn replicate(&mut self, message: Message) {
-        self.followers.retain_mut(|follower| {
-            match follower.send(&message) {
+        self.followers
+            .retain_mut(|follower| match follower.send(&message) {
                 Ok(()) => true,
                 Err(e) => {
                     eprintln!("Error replicating to a follower: {e}");
                     false
                 }
-            }
-        });
+            });
     }
 
     // Save follower and catch them up to current storage state
