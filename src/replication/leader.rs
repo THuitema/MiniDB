@@ -154,8 +154,17 @@ impl Leader {
     }
 
     // Attempt to replicate message to each follower
+    // If a send fails, the follower is dropped
     fn replicate(&mut self, message: Message) {
-        todo!()
+        self.followers.retain_mut(|follower| {
+            match follower.send(&message) {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("Error replicating to a follower: {e}");
+                    false
+                }
+            }
+        });
     }
 
     // Save follower and catch them up to current storage state
