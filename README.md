@@ -15,12 +15,14 @@ The goal of this project is to explore database engine internals and distributed
 ### Replication
 - [x] Leader nodes supporting get, put, and delete operations
 - [x] Follower nodes supporting subscribe and get operations
-- [ ] Asynchronous single-leader replication
+- [x] Asynchronous single-leader replication
+- [ ] Ordered replication with sequence numbers
 - [ ] Follower recovery and catch-up
 
 ### Application
 - [x] Interactive client shell that communicates to nodes via a TCP protocol
-- [ ] Concurrent client connections
+- [x] Concurrent client connections in follower nodes
+- [ ] Concurrent client connections in leader node (currently sequential)
 
 ## Getting started
 Requires Rust, Cargo, and the Protocol Buffers compiler (protoc).
@@ -77,13 +79,18 @@ mini-db> exit
 ## Architecture
 ![System architecture](/miniDB_architecture.png)
 
-## Network protocol
+### Replication
+Leader and follow nodes both run local storage engines. Clients may read or write to leaders while only reading from followers. A leader node replicates each write to its followers by sending a Replicate message.
+
+Currently, replication is asynchronous. If messages are lost or arrive out of order, followers' databases will drift from the leader.
+
+### Network protocol
 The client and database nodes communicate over TCP using Protocol Buffers. See [replication.proto](proto/replication.proto) for message definitions.
 
 Each message is prefixed with its encoded length:
 `<payload_len: u32><Protobuf Message>`
 
-When a follower starts, it sends Subscribe message to the leader so it gets registered for future replication messages.
+When a follower starts, it sends a Subscribe message to the leader so it gets registered for future replication messages.
 
 Client requests contain a Get, Put, or Delete operation. The DB nodes respond with one of four possible results.
 
