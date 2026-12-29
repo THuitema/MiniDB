@@ -60,7 +60,7 @@ mod leader {
         assert_eq!(outcome.response, Message::response_success());
         assert_eq!(
             outcome.replication,
-            Some(Message::replicate_put(0, b"k".to_vec(), b"v".to_vec()))
+            Some(Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))
         );
         let outcome = leader.process_request(request(Message::request_get(b"k".to_vec())));
         assert_eq!(outcome.response, Message::response_value(b"v".to_vec()));
@@ -77,7 +77,7 @@ mod leader {
         assert_eq!(outcome.response, Message::response_success());
         assert_eq!(
             outcome.replication,
-            Some(Message::replicate_put(0, b"k".to_vec(), b"v".to_vec()))
+            Some(Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))
         );
 
         let get = Message::request_get(b"k".to_vec());
@@ -126,7 +126,7 @@ mod leader {
         assert_eq!(outcome.response, Message::response_value(b"v".to_vec()));
         assert_eq!(
             outcome.replication,
-            Some(Message::replicate_delete(0, b"k".to_vec()))
+            Some(Message::replicate_delete(2, b"k".to_vec()))
         );
     }
 
@@ -144,6 +144,14 @@ mod leader {
         let outcome = leader.process_request(request(get));
         assert_eq!(outcome.response, Message::response_not_found());
         assert_eq!(outcome.replication, None);
+
+        let put = Message::request_put(b"k".to_vec(), b"v".to_vec());
+        let outcome = leader.process_request(request(put));
+        assert_eq!(outcome.response, Message::response_success());
+        assert_eq!(
+            outcome.replication,
+            Some(Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))
+        );
     }
 
     #[test]
@@ -165,7 +173,7 @@ mod leader {
         let (_log, storage) = TestLog::create();
         let mut leader = Leader::new(storage);
         let (mut peer, stream) = connected_pair()?;
-        peer.send(&Message::replicate_put(0, b"k".to_vec(), b"v".to_vec()))?;
+        peer.send(&Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))?;
 
         let error = leader.handle_connection(stream).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -176,6 +184,84 @@ mod leader {
             Message::response_not_found()
         );
         Ok(())
+    }
+
+    #[test]
+    fn consecutive_writes_increment_sequence_num() {
+        let (_log, storage) = TestLog::create();
+        let mut leader = Leader::new(storage);
+
+        let put1 = Message::request_put(b"a".to_vec(), b"1".to_vec());
+        let outcome = leader.process_request(request(put1));
+        assert_eq!(outcome.response, Message::response_success());
+        assert_eq!(
+            outcome.replication,
+            Some(Message::replicate_put(1, b"a".to_vec(), b"1".to_vec()))
+        );
+
+        let put2 = Message::request_put(b"b".to_vec(), b"2".to_vec());
+        let outcome = leader.process_request(request(put2));
+        assert_eq!(outcome.response, Message::response_success());
+        assert_eq!(
+            outcome.replication,
+            Some(Message::replicate_put(2, b"b".to_vec(), b"2".to_vec()))
+        );
+
+        let put3 = Message::request_put(b"a".to_vec(), b"3".to_vec());
+        let outcome = leader.process_request(request(put3));
+        assert_eq!(outcome.response, Message::response_success());
+        assert_eq!(
+            outcome.replication,
+            Some(Message::replicate_put(3, b"a".to_vec(), b"3".to_vec()))
+        );
+
+        let delete = Message::request_delete(b"b".to_vec());
+        let outcome = leader.process_request(request(delete));
+        assert_eq!(outcome.response, Message::response_value(b"2".to_vec()));
+        assert_eq!(
+            outcome.replication,
+            Some(Message::replicate_delete(4, b"b".to_vec()))
+        );
+    }
+
+    #[test]
+    fn reads_do_not_increment_sequence_num() {
+        let (_log, mut storage) = TestLog::create();
+        storage.put(b"k".to_vec(), b"v".to_vec()).unwrap();
+        let mut leader = Leader::new(storage);
+
+        leader.process_request(request(Message::request_get(b"k".to_vec())));
+        leader.process_request(request(Message::request_get(b"missing".to_vec())));
+
+        let put = Message::request_put(b"k".to_vec(), b"v".to_vec());
+        let outcome = leader.process_request(request(put));
+        assert_eq!(outcome.response, Message::response_success());
+        assert_eq!(
+            outcome.replication,
+            Some(Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))
+        );
+    }
+
+    #[test]
+    fn failed_write_does_not_increment_sequence_num() {
+        let (_log, storage) = TestLog::create();
+        let mut leader = Leader::new(storage);
+
+        let put = Message::request_put(b"k".to_vec(), vec![0; 10000]); // value is too big
+        let outcome = leader.process_request(request(put));
+        assert_eq!(
+            outcome.response,
+            Message::response_error("value size exceeds limit".to_string())
+        );
+        assert_eq!(outcome.replication, None);
+
+        let put = Message::request_put(b"k".to_vec(), b"v".to_vec());
+        let outcome = leader.process_request(request(put));
+        assert_eq!(outcome.response, Message::response_success());
+        assert_eq!(
+            outcome.replication,
+            Some(Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))
+        );
     }
 }
 

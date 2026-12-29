@@ -4,11 +4,10 @@ use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
-const SEQ_NUM_PLACEHOLDER: u64 = 0; // temp value until we implement sequence numbers
-
 pub struct Leader {
     storage: Storage,
     followers: Vec<Connection<TcpStream>>,
+    sequence_num: u64,
 }
 
 pub(super) struct RequestOutcome {
@@ -45,6 +44,7 @@ impl Leader {
         Self {
             storage,
             followers: Vec::new(),
+            sequence_num: 0,
         }
     }
 
@@ -135,7 +135,7 @@ impl Leader {
         match self.storage.put(key.clone(), &value) {
             Ok(()) => RequestOutcome::with_replication(
                 Message::response_success(),
-                Message::replicate_put(SEQ_NUM_PLACEHOLDER, key, value),
+                Message::replicate_put(self.next_sequence_num(), key, value),
             ),
             Err(e) => RequestOutcome::error(e),
         }
@@ -143,10 +143,10 @@ impl Leader {
 
     // Respond with value and replication message if deleted successfully
     fn process_delete(&mut self, key: Vec<u8>) -> RequestOutcome {
-        match self.storage.delete(key.clone()) {
+        match self.storage.delete(&key) {
             Ok(Some(value)) => RequestOutcome::with_replication(
                 Message::response_value(value),
-                Message::replicate_delete(SEQ_NUM_PLACEHOLDER, key),
+                Message::replicate_delete(self.next_sequence_num(), key),
             ),
             Ok(None) => RequestOutcome::not_found(),
             Err(e) => RequestOutcome::error(e),
@@ -172,5 +172,10 @@ impl Leader {
         println!("Added follower with last applied={last_applied}");
 
         // TODO: Catch up the follower
+    }
+
+    fn next_sequence_num(&mut self) -> u64 {
+        self.sequence_num += 1;
+        self.sequence_num
     }
 }
