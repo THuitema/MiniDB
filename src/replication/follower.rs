@@ -137,16 +137,25 @@ impl Follower {
 
     // Warning: follower relies on leader for up-to-date information, so this may return stale data or nothing at all
     fn get(storage: &RwLock<Storage>, key: impl AsRef<[u8]>) -> io::Result<Option<Vec<u8>>> {
-        storage.read().unwrap().get(key)
+        storage
+            .read()
+            .map_err(|_| io::Error::other("Storage lock poisoned"))?
+            .get(key)
     }
 
     fn process_replication(storage: &RwLock<Storage>, replicate: Replicate) -> io::Result<()> {
         match replicate.operation {
             Some(ReplicationOperation::Put(put)) => {
-                storage.write().unwrap().put(put.key, put.value)
+                storage
+                    .write()
+                    .map_err(|_| io::Error::other("Storage lock poisoned"))?
+                    .put(put.key, put.value)
             }
             Some(ReplicationOperation::Delete(delete)) => {
-                storage.write().unwrap().delete(delete.key)?;
+                storage
+                    .write()
+                    .map_err(|_| io::Error::other("Storage lock poisoned"))?
+                    .delete(delete.key)?;
                 Ok(())
             }
             None => Err(io::Error::new(
