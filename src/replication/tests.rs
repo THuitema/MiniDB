@@ -1,7 +1,21 @@
 use super::{Follower, Leader};
-use crate::network::{ClientRequest, Message, Payload, Replicate};
+use crate::network::{ClientRequest, Connection, Message, Payload, Replicate};
 use crate::storage::Storage;
+use std::io;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::time::Duration;
+
+fn connected_pair() -> io::Result<(Connection<TcpStream>, TcpStream)> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let peer = TcpStream::connect(listener.local_addr()?)?;
+    let (node, _) = listener.accept()?;
+    for stream in [&peer, &node] {
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    }
+    Ok((Connection::new(peer), node))
+}
 
 struct TestLog(PathBuf);
 
@@ -145,15 +159,29 @@ mod leader {
         );
         assert_eq!(outcome.replication, None);
     }
+
+    #[test]
+    fn rejects_replication_message() -> io::Result<()> {
+        let (_log, storage) = TestLog::create();
+        let mut leader = Leader::new(storage);
+        let (mut peer, stream) = connected_pair()?;
+        peer.send(&Message::replicate_put(0, b"k".to_vec(), b"v".to_vec()))?;
+
+        let error = leader.handle_connection(stream).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(peer.receive()?, None);
+        let get = Message::request_get(b"k".to_vec());
+        assert_eq!(
+            leader.process_request(request(get)).response,
+            Message::response_not_found()
+        );
+        Ok(())
+    }
 }
 
 mod follower {
     use super::*;
-    use crate::network::Connection;
-    use std::io;
-    use std::net::{TcpListener, TcpStream};
     use std::sync::RwLock;
-    use std::time::Duration;
 
     fn assert_write_rejected(write: Message) {
         let (_log, mut storage) = TestLog::create();
@@ -282,5 +310,37 @@ mod follower {
 
         let error = Follower::process_replication(&storage, replicate).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn rejects_replication_from_client() -> io::Result<()> {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let (mut client, stream) = connected_pair()?;
+        client.send(&Message::replicate_put(0, b"k".to_vec(), b"v".to_vec()))?;
+
+        let error = Follower::handle_client(&storage, Connection::new(stream)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(client.receive()?, None);
+        assert_eq!(storage.read().unwrap().get("k")?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_client_request_from_leader() -> io::Result<()> {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let (mut leader, stream) = connected_pair()?;
+        leader.send(&Message::request_put(b"k".to_vec(), b"v".to_vec()))?;
+
+        let error = Follower::handle_leader(&storage, Connection::new(stream)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(matches!(
+            leader.receive()?.and_then(|message| message.payload),
+            Some(Payload::Subscribe(_))
+        ));
+        assert_eq!(leader.receive()?, None);
+        assert_eq!(storage.read().unwrap().get("k")?, None);
+        Ok(())
     }
 }

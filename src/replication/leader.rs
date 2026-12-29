@@ -69,7 +69,7 @@ impl Leader {
         Ok(())
     }
 
-    fn handle_connection(&mut self, stream: TcpStream) -> io::Result<()> {
+    pub(super) fn handle_connection(&mut self, stream: TcpStream) -> io::Result<()> {
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
 
