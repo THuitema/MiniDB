@@ -26,6 +26,9 @@ enum Role {
         db: PathBuf,
 
         #[arg(short, long)]
+        addr: SocketAddr,
+
+        #[arg(short, long)]
         leader_addr: SocketAddr,
     },
     Client {
@@ -44,11 +47,11 @@ fn main() -> anyhow::Result<()> {
             let mut leader = Leader::new(db);
             leader.run(addr)?;
         }
-        Role::Follower { db, leader_addr } => {
+        Role::Follower { db, addr, leader_addr } => {
             println!("Starting follower");
             let db: Storage = Storage::open_or_create(db)?;
-            let mut follower = Follower::new(db);
-            follower.run(leader_addr)?;
+            let follower = Follower::new(db);
+            follower.run(addr, leader_addr)?;
         }
         Role::Client { addr } => {
             let client = Client::new(addr);

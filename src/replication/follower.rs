@@ -3,33 +3,82 @@ use crate::network::{
 };
 use crate::storage::Storage;
 use std::io;
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, RwLock};
+use std::thread;
+use std::time::Duration;
 
 pub struct Follower {
-    storage: Storage,
+    storage: Arc<RwLock<Storage>>,
 }
 
 impl Follower {
     pub fn new(storage: Storage) -> Self {
-        Self { storage }
+        Self { storage: Arc::new(RwLock::new(storage)) }
     }
 
     // Subscribe to leader then listen for messages
-    pub fn run(&mut self, leader_addr: SocketAddr) -> io::Result<()> {
-        let stream = TcpStream::connect(leader_addr)?;
-        let mut leader = Connection::new(stream);
+    pub fn run(&self, addr: SocketAddr, leader_addr: SocketAddr) -> io::Result<()> {
+        let listener = TcpListener::bind(addr)?;
+        listener.set_nonblocking(true)?;
 
+        let stream = TcpStream::connect(leader_addr)?;
+        let leader = Connection::new(stream);
+        let storage = Arc::clone(&self.storage);
+
+        // Spawn leader thread
+        let handle = thread::spawn(move || {
+            Self::handle_leader(&storage, leader)
+        });
+
+        // Listen for client connections while checking if leader thread has terminated
+        loop {
+            if handle.is_finished() {
+                // Retrieve leader thread's result and exit
+                return handle
+                    .join()
+                    .map_err(|_| io::Error::other("Leader thread panicked"))?;
+            }
+
+            match listener.accept() {
+                Ok((stream, addr)) => {
+                    // Spawn client thread
+                    let storage = Arc::clone(&self.storage);
+                    thread::spawn(move || {
+                        let result = Self::configure_client_connection(stream)
+                            .and_then(|client| Self::handle_client(&storage, client));
+                        if let Err(e) = result {
+                            eprintln!("Client ({addr}) error: {e}");
+                        }
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    // Sleep to free up CPU if there are no clients to accept
+                    thread::sleep(Duration::from_millis(10));
+                },
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    // Subscribe to leader, then listen for replication messages
+    fn handle_leader(
+        storage: &RwLock<Storage>,
+        mut connection: Connection<TcpStream>,
+    ) -> io::Result<()> {
         let message = Message::subscribe(0);
-        leader.send(&message)?;
+        connection.send(&message)?;
 
         println!("Subscribed to leader!");
-
-        // TODO: listen for incoming connections from clients so they can read data
-
-        while let Some(message) = leader.receive()? {
-            if let Err(e) = self.handle_message(&mut leader, message) {
-                eprintln!("Error processing message from leader: {e}");
-            }
+        while let Some(message) = connection.receive()? {
+            match message.payload {
+                Some(Payload::Replicate(replicate)) => Self::process_replication(storage, replicate),
+                _ => Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Unsupported message",
+                )),
+            }?;
         }
 
         println!("Leader disconnected");
@@ -37,14 +86,32 @@ impl Follower {
         Ok(())
     }
 
-    fn handle_message(
-        &mut self,
-        connection: &mut Connection<TcpStream>,
-        message: Message,
+    fn configure_client_connection(stream: TcpStream) -> io::Result<Connection<TcpStream>> {
+        stream.set_nonblocking(false)?;
+        let timeout = Some(Duration::from_secs(5));
+        stream.set_read_timeout(timeout)?;
+        stream.set_write_timeout(timeout)?;
+
+        Ok(Connection::new(stream))
+    }
+
+    // Receive message from client and send response
+    fn handle_client(
+        storage: &RwLock<Storage>,
+        mut connection: Connection<TcpStream>,
     ) -> io::Result<()> {
+        let message = connection.receive()?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "Client disconnected before sending a request",
+            )
+        })?;
+
         match message.payload {
-            Some(Payload::Request(request)) => self.handle_client(connection, request),
-            Some(Payload::Replicate(replicate)) => self.handle_replication(replicate),
+            Some(Payload::Request(request)) => {
+                let response = Self::process_request(storage, request);
+                connection.send(&response)
+            }
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Unsupported message",
@@ -52,18 +119,9 @@ impl Follower {
         }
     }
 
-    fn handle_client(
-        &mut self,
-        connection: &mut Connection<TcpStream>,
-        request: ClientRequest,
-    ) -> io::Result<()> {
-        let response = self.process_request(request);
-        connection.send(&response)
-    }
-
-    pub(super) fn process_request(&mut self, request: ClientRequest) -> Message {
+    pub(super) fn process_request(storage: &RwLock<Storage>, request: ClientRequest) -> Message {
         match request.operation {
-            Some(Operation::Get(get)) => match self.get(get.key) {
+            Some(Operation::Get(get)) => match Self::get(storage, get.key) {
                 Ok(Some(value)) => Message::response_value(value),
                 Ok(None) => Message::response_not_found(),
                 Err(e) => Message::response_error(e.to_string()),
@@ -75,11 +133,18 @@ impl Follower {
         }
     }
 
-    fn handle_replication(&mut self, replicate: Replicate) -> io::Result<()> {
+    // Warning: follower relies on leader for up-to-date information, so this may return stale data or nothing at all
+    fn get(storage: &RwLock<Storage>, key: impl AsRef<[u8]>) -> io::Result<Option<Vec<u8>>> {
+        storage.read().unwrap().get(key)
+    }
+
+    fn process_replication(storage: &RwLock<Storage>, replicate: Replicate) -> io::Result<()> {
         match replicate.operation {
-            Some(ReplicationOperation::Put(put)) => self.storage.put(put.key, put.value),
+            Some(ReplicationOperation::Put(put)) => {
+                storage.write().unwrap().put(put.key, put.value)
+            },
             Some(ReplicationOperation::Delete(delete)) => {
-                self.storage.delete(delete.key)?;
+                storage.write().unwrap().delete(delete.key)?;
                 Ok(())
             }
             None => Err(io::Error::new(
@@ -87,10 +152,5 @@ impl Follower {
                 "Missing replication operation",
             )),
         }
-    }
-
-    // Warning: follower relies on leader for up-to-date information, so this may return stale data or nothing at all
-    fn get(&mut self, key: impl AsRef<[u8]>) -> io::Result<Option<Vec<u8>>> {
-        self.storage.get(key)
     }
 }
