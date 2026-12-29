@@ -1,4 +1,6 @@
-use crate::network::{ClientRequest, Connection, Message, Operation, Payload};
+use crate::network::{
+    ClientRequest, Connection, Message, Operation, Payload, Replicate, ReplicationOperation,
+};
 use crate::storage::Storage;
 use std::io;
 use std::net::{SocketAddr, TcpStream};
@@ -42,6 +44,7 @@ impl Follower {
     ) -> io::Result<()> {
         match message.payload {
             Some(Payload::Request(request)) => self.handle_client(connection, request),
+            Some(Payload::Replicate(replicate)) => self.handle_replication(replicate),
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Unsupported message",
@@ -69,6 +72,20 @@ impl Follower {
                 Message::response_error("Follower node is read-only".to_string())
             }
             _ => Message::response_error("Invalid request".to_string()),
+        }
+    }
+
+    fn handle_replication(&mut self, replicate: Replicate) -> io::Result<()> {
+        match replicate.operation {
+            Some(ReplicationOperation::Put(put)) => self.storage.put(put.key, put.value),
+            Some(ReplicationOperation::Delete(delete)) => {
+                self.storage.delete(delete.key)?;
+                Ok(())
+            }
+            None => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Missing replication operation",
+            )),
         }
     }
 
