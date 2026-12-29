@@ -8,6 +8,10 @@ use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::Duration;
 
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const SEQ_NUM_PLACEHOLDER: u64 = 0;
+
 pub struct Follower {
     storage: Arc<RwLock<Storage>>,
 }
@@ -24,18 +28,20 @@ impl Follower {
         let listener = TcpListener::bind(addr)?;
         listener.set_nonblocking(true)?;
 
+        println!("Listening on {}", listener.local_addr()?);
+
         let stream = TcpStream::connect(leader_addr)?;
         let leader = Connection::new(stream);
         let storage = Arc::clone(&self.storage);
 
         // Spawn leader thread
-        let handle = thread::spawn(move || Self::handle_leader(&storage, leader));
+        let leader_handle = thread::spawn(move || Self::handle_leader(&storage, leader));
 
         // Listen for client connections while checking if leader thread has terminated
         loop {
-            if handle.is_finished() {
+            if leader_handle.is_finished() {
                 // Retrieve leader thread's result and exit
-                return handle
+                return leader_handle
                     .join()
                     .map_err(|_| io::Error::other("Leader thread panicked"))?;
             }
@@ -54,7 +60,7 @@ impl Follower {
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     // Sleep to free up CPU if there are no clients to accept
-                    thread::sleep(Duration::from_millis(10));
+                    thread::sleep(POLL_INTERVAL);
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
@@ -67,10 +73,10 @@ impl Follower {
         storage: &RwLock<Storage>,
         mut connection: Connection<TcpStream>,
     ) -> io::Result<()> {
-        let message = Message::subscribe(0);
+        let message = Message::subscribe(SEQ_NUM_PLACEHOLDER);
         connection.send(&message)?;
 
-        println!("Subscribed to leader!");
+        println!("Subscription sent to leader!");
         while let Some(message) = connection.receive()? {
             match message.payload {
                 Some(Payload::Replicate(replicate)) => {
@@ -90,7 +96,7 @@ impl Follower {
 
     fn configure_client_connection(stream: TcpStream) -> io::Result<Connection<TcpStream>> {
         stream.set_nonblocking(false)?;
-        let timeout = Some(Duration::from_secs(5));
+        let timeout = Some(CLIENT_TIMEOUT);
         stream.set_read_timeout(timeout)?;
         stream.set_write_timeout(timeout)?;
 
