@@ -36,7 +36,7 @@ The leader node receives all writes to the database from clients. After storing 
 
 ### Start follower(s)
 ```sh
-cargo run -- follower --db follower.log --leader-addr 127.0.0.1:8080
+cargo run -- follower --db follower.log --addr 127.0.0.1:8001 --leader-addr 127.0.0.1:8080
 ```
 
 Follower nodes can subscribe to a leader to replicate data and serve client read requests.
