@@ -1,5 +1,5 @@
 use super::{Follower, Leader};
-use crate::network::{ClientRequest, Message, Payload};
+use crate::network::{ClientRequest, Message, Payload, Replicate};
 use crate::storage::Storage;
 use std::path::PathBuf;
 
@@ -23,6 +23,13 @@ fn request(message: Message) -> ClientRequest {
     match message.payload {
         Some(Payload::Request(request)) => request,
         _ => panic!("expected a client request"),
+    }
+}
+
+fn replication(message: Message) -> Replicate {
+    match message.payload {
+        Some(Payload::Replicate(replicate)) => replicate,
+        _ => panic!("expected a replication message"),
     }
 }
 
@@ -142,18 +149,23 @@ mod leader {
 
 mod follower {
     use super::*;
+    use crate::network::Connection;
+    use std::io;
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::RwLock;
+    use std::time::Duration;
 
     fn assert_write_rejected(write: Message) {
         let (_log, mut storage) = TestLog::create();
         storage.put("k", "original").unwrap();
-        let mut follower = Follower::new(storage);
+        let storage = RwLock::new(storage);
 
         assert_eq!(
-            follower.process_request(request(write)),
+            Follower::process_request(&storage, request(write)),
             Message::response_error("Follower node is read-only".to_string())
         );
         assert_eq!(
-            follower.process_request(request(Message::request_get(b"k".to_vec()))),
+            Follower::process_request(&storage, request(Message::request_get(b"k".to_vec()))),
             Message::response_value(b"original".to_vec())
         );
     }
@@ -172,11 +184,11 @@ mod follower {
     fn get_existing_key_returns_value() {
         let (_log, mut storage) = TestLog::create();
         storage.put("k", "v").unwrap();
-        let mut follower = Follower::new(storage);
+        let storage = RwLock::new(storage);
 
         let get = Message::request_get(b"k".to_vec());
         assert_eq!(
-            follower.process_request(request(get)),
+            Follower::process_request(&storage, request(get)),
             Message::response_value(b"v".to_vec())
         );
     }
@@ -184,12 +196,91 @@ mod follower {
     #[test]
     fn get_missing_key_returns_not_found() {
         let (_log, storage) = TestLog::create();
-        let mut follower = Follower::new(storage);
+        let storage = RwLock::new(storage);
         let get = Message::request_get(b"missing".to_vec());
 
         assert_eq!(
-            follower.process_request(request(get)),
+            Follower::process_request(&storage, request(get)),
             Message::response_not_found()
         );
+    }
+
+    #[test]
+    fn replicated_put_stores_value() {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let put = Message::replicate_put(0, b"k".to_vec(), b"v".to_vec());
+
+        Follower::process_replication(&storage, replication(put)).unwrap();
+
+        let get = Message::request_get(b"k".to_vec());
+        assert_eq!(
+            Follower::process_request(&storage, request(get)),
+            Message::response_value(b"v".to_vec())
+        );
+    }
+
+    #[test]
+    fn replicated_put_overwrites_value() {
+        let (_log, mut storage) = TestLog::create();
+        storage.put("k", "v1").unwrap();
+        let storage = RwLock::new(storage);
+
+        let put = Message::replicate_put(0, b"k".to_vec(), b"v2".to_vec());
+        Follower::process_replication(&storage, replication(put)).unwrap();
+
+        let get = Message::request_get(b"k".to_vec());
+        assert_eq!(
+            Follower::process_request(&storage, request(get)),
+            Message::response_value(b"v2".to_vec())
+        );
+    }
+
+    #[test]
+    fn replicated_delete_removes_value() {
+        let (_log, mut storage) = TestLog::create();
+        storage.put("k", "v").unwrap();
+        let storage = RwLock::new(storage);
+
+        let delete = Message::replicate_delete(0, b"k".to_vec());
+        Follower::process_replication(&storage, replication(delete)).unwrap();
+
+        let get = Message::request_get(b"k".to_vec());
+        assert_eq!(
+            Follower::process_request(&storage, request(get)),
+            Message::response_not_found()
+        );
+    }
+
+    #[test]
+    fn replicated_delete_missing_key_succeeds() {
+        let (_log, mut storage) = TestLog::create();
+        storage.put("other", "original").unwrap();
+        let storage = RwLock::new(storage);
+
+        let delete = Message::replicate_delete(0, b"missing".to_vec());
+        Follower::process_replication(&storage, replication(delete)).unwrap();
+
+        assert_eq!(
+            Follower::process_request(&storage, request(Message::request_get(b"missing".to_vec()))),
+            Message::response_not_found()
+        );
+        assert_eq!(
+            Follower::process_request(&storage, request(Message::request_get(b"other".to_vec()))),
+            Message::response_value(b"original".to_vec())
+        );
+    }
+
+    #[test]
+    fn replication_missing_operation_returns_error() {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let replicate = Replicate {
+            sequence_number: 0,
+            operation: None,
+        };
+
+        let error = Follower::process_replication(&storage, replicate).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     }
 }

@@ -69,7 +69,7 @@ impl Follower {
     }
 
     // Subscribe to leader, then listen for replication messages
-    fn handle_leader(
+    pub(super) fn handle_leader(
         storage: &RwLock<Storage>,
         mut connection: Connection<TcpStream>,
     ) -> io::Result<()> {
@@ -104,7 +104,7 @@ impl Follower {
     }
 
     // Receive message from client and send response
-    fn handle_client(
+    pub(super) fn handle_client(
         storage: &RwLock<Storage>,
         mut connection: Connection<TcpStream>,
     ) -> io::Result<()> {
@@ -149,14 +149,15 @@ impl Follower {
             .get(key)
     }
 
-    fn process_replication(storage: &RwLock<Storage>, replicate: Replicate) -> io::Result<()> {
+    pub(super) fn process_replication(
+        storage: &RwLock<Storage>,
+        replicate: Replicate,
+    ) -> io::Result<()> {
         match replicate.operation {
-            Some(ReplicationOperation::Put(put)) => {
-                storage
-                    .write()
-                    .map_err(|_| io::Error::other("Storage lock poisoned"))?
-                    .put(put.key, put.value)
-            }
+            Some(ReplicationOperation::Put(put)) => storage
+                .write()
+                .map_err(|_| io::Error::other("Storage lock poisoned"))?
+                .put(put.key, put.value),
             Some(ReplicationOperation::Delete(delete)) => {
                 storage
                     .write()
