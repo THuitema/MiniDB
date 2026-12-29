@@ -14,7 +14,9 @@ pub struct Follower {
 
 impl Follower {
     pub fn new(storage: Storage) -> Self {
-        Self { storage: Arc::new(RwLock::new(storage)) }
+        Self {
+            storage: Arc::new(RwLock::new(storage)),
+        }
     }
 
     // Subscribe to leader then listen for messages
@@ -27,9 +29,7 @@ impl Follower {
         let storage = Arc::clone(&self.storage);
 
         // Spawn leader thread
-        let handle = thread::spawn(move || {
-            Self::handle_leader(&storage, leader)
-        });
+        let handle = thread::spawn(move || Self::handle_leader(&storage, leader));
 
         // Listen for client connections while checking if leader thread has terminated
         loop {
@@ -55,7 +55,7 @@ impl Follower {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     // Sleep to free up CPU if there are no clients to accept
                     thread::sleep(Duration::from_millis(10));
-                },
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
             }
@@ -73,7 +73,9 @@ impl Follower {
         println!("Subscribed to leader!");
         while let Some(message) = connection.receive()? {
             match message.payload {
-                Some(Payload::Replicate(replicate)) => Self::process_replication(storage, replicate),
+                Some(Payload::Replicate(replicate)) => {
+                    Self::process_replication(storage, replicate)
+                }
                 _ => Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "Unsupported message",
@@ -142,7 +144,7 @@ impl Follower {
         match replicate.operation {
             Some(ReplicationOperation::Put(put)) => {
                 storage.write().unwrap().put(put.key, put.value)
-            },
+            }
             Some(ReplicationOperation::Delete(delete)) => {
                 storage.write().unwrap().delete(delete.key)?;
                 Ok(())

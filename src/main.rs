@@ -47,7 +47,11 @@ fn main() -> anyhow::Result<()> {
             let mut leader = Leader::new(db);
             leader.run(addr)?;
         }
-        Role::Follower { db, addr, leader_addr } => {
+        Role::Follower {
+            db,
+            addr,
+            leader_addr,
+        } => {
             println!("Starting follower");
             let db: Storage = Storage::open_or_create(db)?;
             let follower = Follower::new(db);
