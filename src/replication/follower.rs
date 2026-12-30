@@ -10,7 +10,6 @@ use std::time::Duration;
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-const SEQ_NUM_PLACEHOLDER: u64 = 0;
 
 pub struct Follower {
     storage: Arc<RwLock<Storage>>,
@@ -73,14 +72,19 @@ impl Follower {
         storage: &RwLock<Storage>,
         mut connection: Connection<TcpStream>,
     ) -> io::Result<()> {
-        let message = Message::subscribe(SEQ_NUM_PLACEHOLDER);
+        let mut last_applied: u64 = 0;
+
+        let message = Message::subscribe(last_applied);
         connection.send(&message)?;
 
         println!("Subscription sent to leader!");
+
         while let Some(message) = connection.receive()? {
             match message.payload {
                 Some(Payload::Replicate(replicate)) => {
-                    Self::process_replication(storage, replicate)
+                    let response =
+                        Self::process_replication(storage, &mut last_applied, replicate)?;
+                    connection.send(&response)
                 }
                 _ => Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -151,24 +155,45 @@ impl Follower {
 
     pub(super) fn process_replication(
         storage: &RwLock<Storage>,
+        last_applied: &mut u64,
         replicate: Replicate,
-    ) -> io::Result<()> {
-        match replicate.operation {
-            Some(ReplicationOperation::Put(put)) => storage
-                .write()
-                .map_err(|_| io::Error::other("Storage lock poisoned"))?
-                .put(put.key, put.value),
-            Some(ReplicationOperation::Delete(delete)) => {
-                storage
-                    .write()
-                    .map_err(|_| io::Error::other("Storage lock poisoned"))?
-                    .delete(delete.key)?;
-                Ok(())
-            }
-            None => Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "Missing replication operation",
-            )),
+    ) -> io::Result<Message> {
+        // Cumulative ACK a previously-seen replication
+        if replicate.sequence_number <= *last_applied {
+            return Ok(Message::ack(*last_applied));
         }
+
+        // Disconnect on a replication that skips the sequence number we expect
+        if replicate.sequence_number > *last_applied + 1 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unexpected higher sequence number in replication message",
+            ));
+        }
+
+        // Apply operation and ACK on the expected sequence number
+        {
+            let mut storage = storage
+                .write()
+                .map_err(|_| io::Error::other("Storage lock poisoned"))?;
+
+            match replicate.operation {
+                Some(ReplicationOperation::Put(put)) => {
+                    storage.put(put.key, put.value)?;
+                }
+                Some(ReplicationOperation::Delete(delete)) => {
+                    storage.delete(delete.key)?;
+                }
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Missing replication operation",
+                    ));
+                }
+            };
+        }
+
+        *last_applied = replicate.sequence_number;
+        Ok(Message::ack(*last_applied))
     }
 }

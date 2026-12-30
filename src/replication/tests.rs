@@ -323,9 +323,10 @@ mod follower {
     fn replicated_put_stores_value() {
         let (_log, storage) = TestLog::create();
         let storage = RwLock::new(storage);
-        let put = Message::replicate_put(0, b"k".to_vec(), b"v".to_vec());
+        let mut last_applied = 0;
 
-        Follower::process_replication(&storage, replication(put)).unwrap();
+        let put = Message::replicate_put(1, b"k".to_vec(), b"v".to_vec());
+        Follower::process_replication(&storage, &mut last_applied, replication(put)).unwrap();
 
         let get = Message::request_get(b"k".to_vec());
         assert_eq!(
@@ -339,9 +340,10 @@ mod follower {
         let (_log, mut storage) = TestLog::create();
         storage.put("k", "v1").unwrap();
         let storage = RwLock::new(storage);
+        let mut last_applied = 0;
 
-        let put = Message::replicate_put(0, b"k".to_vec(), b"v2".to_vec());
-        Follower::process_replication(&storage, replication(put)).unwrap();
+        let put = Message::replicate_put(1, b"k".to_vec(), b"v2".to_vec());
+        Follower::process_replication(&storage, &mut last_applied, replication(put)).unwrap();
 
         let get = Message::request_get(b"k".to_vec());
         assert_eq!(
@@ -355,9 +357,10 @@ mod follower {
         let (_log, mut storage) = TestLog::create();
         storage.put("k", "v").unwrap();
         let storage = RwLock::new(storage);
+        let mut last_applied = 0;
 
-        let delete = Message::replicate_delete(0, b"k".to_vec());
-        Follower::process_replication(&storage, replication(delete)).unwrap();
+        let delete = Message::replicate_delete(1, b"k".to_vec());
+        Follower::process_replication(&storage, &mut last_applied, replication(delete)).unwrap();
 
         let get = Message::request_get(b"k".to_vec());
         assert_eq!(
@@ -371,9 +374,10 @@ mod follower {
         let (_log, mut storage) = TestLog::create();
         storage.put("other", "original").unwrap();
         let storage = RwLock::new(storage);
+        let mut last_applied = 0;
 
-        let delete = Message::replicate_delete(0, b"missing".to_vec());
-        Follower::process_replication(&storage, replication(delete)).unwrap();
+        let delete = Message::replicate_delete(1, b"missing".to_vec());
+        Follower::process_replication(&storage, &mut last_applied, replication(delete)).unwrap();
 
         assert_eq!(
             Follower::process_request(&storage, request(Message::request_get(b"missing".to_vec()))),
@@ -389,12 +393,14 @@ mod follower {
     fn replication_missing_operation_returns_error() {
         let (_log, storage) = TestLog::create();
         let storage = RwLock::new(storage);
+        let mut last_applied = 0;
         let replicate = Replicate {
-            sequence_number: 0,
+            sequence_number: 1,
             operation: None,
         };
 
-        let error = Follower::process_replication(&storage, replicate).unwrap_err();
+        let error =
+            Follower::process_replication(&storage, &mut last_applied, replicate).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     }
 
@@ -403,7 +409,7 @@ mod follower {
         let (_log, storage) = TestLog::create();
         let storage = RwLock::new(storage);
         let (mut client, stream) = connected_pair()?;
-        client.send(&Message::replicate_put(0, b"k".to_vec(), b"v".to_vec()))?;
+        client.send(&Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))?;
 
         let error = Follower::handle_client(&storage, Connection::new(stream)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -428,5 +434,99 @@ mod follower {
         assert_eq!(leader.receive()?, None);
         assert_eq!(storage.read().unwrap().get("k")?, None);
         Ok(())
+    }
+
+    #[test]
+    fn next_sequence_increments_last_applied() {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let mut last_applied = 0;
+
+        let put = Message::replicate_put(1, b"k".to_vec(), b"v".to_vec());
+        let ack =
+            Follower::process_replication(&storage, &mut last_applied, replication(put)).unwrap();
+
+        assert_eq!(last_applied, 1);
+        assert_eq!(ack, Message::ack(1));
+        assert_eq!(
+            storage.read().unwrap().get("k").unwrap(),
+            Some(b"v".to_vec())
+        );
+    }
+
+    #[test]
+    fn duplicate_sequence_ignored() {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let mut last_applied = 0;
+
+        let put = Message::replicate_put(1, b"k".to_vec(), b"v".to_vec());
+        Follower::process_replication(&storage, &mut last_applied, replication(put.clone()))
+            .unwrap();
+        let ack =
+            Follower::process_replication(&storage, &mut last_applied, replication(put)).unwrap();
+
+        assert_eq!(last_applied, 1);
+        assert_eq!(ack, Message::ack(1));
+    }
+
+    #[test]
+    fn older_duplicate_cannot_overwrite() {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let mut last_applied = 0;
+
+        let put1 = Message::replicate_put(1, b"a".to_vec(), b"1".to_vec());
+        let put2 = Message::replicate_put(2, b"a".to_vec(), b"2".to_vec());
+        let put3 = Message::replicate_put(1, b"a".to_vec(), b"1".to_vec());
+
+        let ack1 =
+            Follower::process_replication(&storage, &mut last_applied, replication(put1)).unwrap();
+        let ack2 =
+            Follower::process_replication(&storage, &mut last_applied, replication(put2)).unwrap();
+        let ack3 =
+            Follower::process_replication(&storage, &mut last_applied, replication(put3)).unwrap();
+
+        assert_eq!(ack1, Message::ack(1));
+        assert_eq!(ack2, Message::ack(2));
+        assert_eq!(ack3, Message::ack(2));
+        assert_eq!(last_applied, 2);
+        assert_eq!(
+            storage.read().unwrap().get("a").unwrap(),
+            Some(b"2".to_vec())
+        );
+    }
+
+    #[test]
+    fn sequence_gap_returns_error() {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let mut last_applied = 0;
+
+        let put = Message::replicate_put(2, b"a".to_vec(), b"1".to_vec());
+        let error = Follower::process_replication(&storage, &mut last_applied, replication(put))
+            .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(last_applied, 0);
+        let get = Message::request_get(b"a".to_vec());
+        assert_eq!(
+            Follower::process_request(&storage, request(get)),
+            Message::response_not_found()
+        );
+    }
+
+    #[test]
+    fn failed_storage_does_not_update_last_applied() {
+        let (_log, storage) = TestLog::create();
+        let storage = RwLock::new(storage);
+        let mut last_applied = 0;
+
+        let put = Message::replicate_put(1, b"a".to_vec(), vec![0; 10000]);
+        let error = Follower::process_replication(&storage, &mut last_applied, replication(put))
+            .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(last_applied, 0);
     }
 }
