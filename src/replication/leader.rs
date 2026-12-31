@@ -6,8 +6,22 @@ use std::time::Duration;
 
 pub struct Leader {
     storage: Storage,
-    followers: Vec<Connection<TcpStream>>,
+    followers: Vec<FollowerState>,
     sequence_num: u64,
+}
+
+struct FollowerState {
+    connection: Connection<TcpStream>,
+    last_acknowledged: u64,
+}
+
+impl FollowerState {
+    fn new(connection: Connection<TcpStream>, last_acknowledged: u64) -> Self {
+        Self {
+            connection,
+            last_acknowledged,
+        }
+    }
 }
 
 pub(super) struct RequestOutcome {
@@ -157,7 +171,7 @@ impl Leader {
     // If a send fails, the follower is dropped
     fn replicate(&mut self, message: Message) {
         self.followers
-            .retain_mut(|follower| match follower.send(&message) {
+            .retain_mut(|follower| match follower.connection.send(&message) {
                 Ok(()) => true,
                 Err(e) => {
                     eprintln!("Error replicating to a follower: {e}");
@@ -167,11 +181,12 @@ impl Leader {
     }
 
     // Save follower and catch them up to current storage state
-    fn add_follower(&mut self, connection: Connection<TcpStream>, last_applied: u64) {
-        self.followers.push(connection);
-        println!("Added follower with last applied={last_applied}");
+    fn add_follower(&mut self, connection: Connection<TcpStream>, last_acknowledged: u64) {
+        self.followers
+            .push(FollowerState::new(connection, last_acknowledged));
+        println!("Added follower with last applied={last_acknowledged}");
 
-        // TODO: Catch up the follower
+        // TODO: if follower's last_acknowledged < leader's sequence_num, catch up the follower
     }
 
     fn next_sequence_num(&mut self) -> u64 {
