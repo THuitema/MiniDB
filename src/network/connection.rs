@@ -1,6 +1,9 @@
 use super::protocol::proto;
 use prost::Message;
-use std::io::{self, ErrorKind, Read, Write};
+use std::{
+    io::{self, ErrorKind, Read, Write},
+    net::TcpStream,
+};
 
 const LEN_BYTES: usize = 4;
 const HEADER_LEN: usize = LEN_BYTES;
@@ -61,5 +64,15 @@ impl<S: Read + Write> Connection<S> {
             .map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
 
         Ok(Some(message))
+    }
+}
+
+impl Connection<TcpStream> {
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self::new(self.stream.try_clone()?))
+    }
+
+    pub fn remove_read_timeout(&mut self) -> io::Result<()> {
+        self.stream.set_read_timeout(None)
     }
 }

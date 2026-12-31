@@ -2,6 +2,11 @@ use crate::network::{ClientRequest, Connection, Message, Operation, Payload};
 use crate::storage::Storage;
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 pub struct Leader {
@@ -12,15 +17,48 @@ pub struct Leader {
 
 struct FollowerState {
     connection: Connection<TcpStream>,
-    last_acknowledged: u64,
+    last_acknowledged: Arc<AtomicU64>,
+    listener_handle: JoinHandle<io::Result<()>>,
 }
 
 impl FollowerState {
-    fn new(connection: Connection<TcpStream>, last_acknowledged: u64) -> Self {
-        Self {
+    // Spawns thread to listen for ACKs from follower
+    fn new(connection: Connection<TcpStream>, last_acknowledged: u64) -> io::Result<Self> {
+        let last_acknowledged = Arc::new(AtomicU64::new(last_acknowledged));
+        let reader = connection.try_clone()?;
+        let last_acknowledged_clone = Arc::clone(&last_acknowledged);
+
+        // Spawn ACK listener thread
+        let listener_handle =
+            thread::spawn(move || Self::ack_listener(reader, last_acknowledged_clone));
+
+        Ok(Self {
             connection,
             last_acknowledged,
+            listener_handle,
+        })
+    }
+
+    fn ack_listener(
+        mut connection: Connection<TcpStream>,
+        last_acknowledged: Arc<AtomicU64>,
+    ) -> io::Result<()> {
+        while let Some(message) = connection.receive()? {
+            match message.payload {
+                // Store greatest acknowledgement received so we don't regress
+                Some(Payload::Ack(ack)) => {
+                    last_acknowledged.fetch_max(ack.sequence_number, Ordering::Relaxed);
+                }
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Unsupported message",
+                    ));
+                }
+            }
         }
+
+        Ok(())
     }
 }
 
@@ -97,8 +135,8 @@ impl Leader {
 
         match message.payload {
             Some(Payload::Subscribe(subscribe)) => {
-                self.add_follower(connection, subscribe.last_applied);
-                Ok(())
+                connection.remove_read_timeout()?; // since there may be no replicas to send
+                self.add_follower(connection, subscribe.last_applied)
             }
             Some(Payload::Request(request)) => self.handle_client(&mut connection, request),
             _ => Err(io::Error::new(
@@ -181,12 +219,18 @@ impl Leader {
     }
 
     // Save follower and catch them up to current storage state
-    fn add_follower(&mut self, connection: Connection<TcpStream>, last_acknowledged: u64) {
-        self.followers
-            .push(FollowerState::new(connection, last_acknowledged));
+    fn add_follower(
+        &mut self,
+        connection: Connection<TcpStream>,
+        last_acknowledged: u64,
+    ) -> io::Result<()> {
+        let state = FollowerState::new(connection, last_acknowledged)?;
+
+        self.followers.push(state);
         println!("Added follower with last applied={last_acknowledged}");
 
         // TODO: if follower's last_acknowledged < leader's sequence_num, catch up the follower
+        Ok(())
     }
 
     fn next_sequence_num(&mut self) -> u64 {
