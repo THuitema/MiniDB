@@ -2,7 +2,7 @@ use super::protocol::proto;
 use prost::Message;
 use std::{
     io::{self, ErrorKind, Read, Write},
-    net::TcpStream,
+    net::{Shutdown, TcpStream},
 };
 
 const LEN_BYTES: usize = 4;
@@ -72,7 +72,11 @@ impl Connection<TcpStream> {
         Ok(Self::new(self.stream.try_clone()?))
     }
 
-    pub fn remove_read_timeout(&mut self) -> io::Result<()> {
+    pub fn remove_read_timeout(&self) -> io::Result<()> {
         self.stream.set_read_timeout(None)
+    }
+
+    pub fn shutdown(&self) -> io::Result<()> {
+        self.stream.shutdown(Shutdown::Both)
     }
 }

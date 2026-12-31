@@ -1,6 +1,6 @@
 use crate::network::{ClientRequest, Connection, Message, Operation, Payload};
 use crate::storage::Storage;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{
     Arc,
@@ -18,7 +18,7 @@ pub struct Leader {
 struct FollowerState {
     connection: Connection<TcpStream>,
     last_acknowledged: Arc<AtomicU64>,
-    listener_handle: JoinHandle<io::Result<()>>,
+    listener_handle: Option<JoinHandle<io::Result<()>>>,
 }
 
 impl FollowerState {
@@ -35,7 +35,7 @@ impl FollowerState {
         Ok(Self {
             connection,
             last_acknowledged,
-            listener_handle,
+            listener_handle: Some(listener_handle),
         })
     }
 
@@ -59,6 +59,27 @@ impl FollowerState {
         }
 
         Ok(())
+    }
+}
+
+impl Drop for FollowerState {
+    fn drop(&mut self) {
+        match self.connection.shutdown() {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotConnected => {}
+            Err(e) => {
+                eprintln!("Unexpected error in connection shutdown: {e}");
+                return;
+            }
+        };
+
+        if let Some(handle) = self.listener_handle.take() {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => eprintln!("Error in ACK listener: {e}"),
+                Err(_) => eprintln!("ACK listener panicked"),
+            }
+        }
     }
 }
 
@@ -208,14 +229,23 @@ impl Leader {
     // Attempt to replicate message to each follower
     // If a send fails, the follower is dropped
     fn replicate(&mut self, message: Message) {
-        self.followers
-            .retain_mut(|follower| match follower.connection.send(&message) {
+        self.followers.retain_mut(|follower| {
+            if follower
+                .listener_handle
+                .as_ref()
+                .is_none_or(JoinHandle::is_finished)
+            {
+                return false;
+            }
+
+            match follower.connection.send(&message) {
                 Ok(()) => true,
                 Err(e) => {
                     eprintln!("Error replicating to a follower: {e}");
                     false
                 }
-            });
+            }
+        });
     }
 
     // Save follower and catch them up to current storage state
