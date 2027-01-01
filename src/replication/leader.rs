@@ -17,14 +17,15 @@ pub struct Leader {
 
 struct FollowerState {
     connection: Connection<TcpStream>,
+    last_sent: u64,
     last_acknowledged: Arc<AtomicU64>,
     listener_handle: Option<JoinHandle<io::Result<()>>>,
 }
 
 impl FollowerState {
     // Spawns thread to listen for ACKs from follower
-    fn new(connection: Connection<TcpStream>, last_acknowledged: u64) -> io::Result<Self> {
-        let last_acknowledged = Arc::new(AtomicU64::new(last_acknowledged));
+    fn new(connection: Connection<TcpStream>, last_applied: u64) -> io::Result<Self> {
+        let last_acknowledged = Arc::new(AtomicU64::new(last_applied));
         let reader = connection.try_clone()?;
         let last_acknowledged_clone = Arc::clone(&last_acknowledged);
 
@@ -34,6 +35,7 @@ impl FollowerState {
 
         Ok(Self {
             connection,
+            last_sent: last_applied,
             last_acknowledged,
             listener_handle: Some(listener_handle),
         })
@@ -59,6 +61,13 @@ impl FollowerState {
         }
 
         Ok(())
+    }
+
+    // Returns the difference between the leader's sequence number and the follower's highest ACK
+    // Returns None when follower's highest ACK > leader's sequence number since it is an invalid state
+    fn replication_lag(&self, leader_sequence: u64) -> Option<u64> {
+        let last_ack = self.last_acknowledged.load(Ordering::Relaxed);
+        leader_sequence.checked_sub(last_ack)
     }
 }
 
@@ -230,6 +239,7 @@ impl Leader {
     // If a send fails, the follower is dropped
     fn replicate(&mut self, message: Message) {
         self.followers.retain_mut(|follower| {
+            // Follower thread closed
             if follower
                 .listener_handle
                 .as_ref()
@@ -238,8 +248,16 @@ impl Leader {
                 return false;
             }
 
+            // Follower acknowledged a sequence number higher than what the leader has sent
+            if follower.replication_lag(self.sequence_num).is_none() {
+                return false;
+            }
+
             match follower.connection.send(&message) {
-                Ok(()) => true,
+                Ok(()) => {
+                    follower.last_sent = self.sequence_num;
+                    true
+                },
                 Err(e) => {
                     eprintln!("Error replicating to a follower: {e}");
                     false
@@ -254,6 +272,13 @@ impl Leader {
         connection: Connection<TcpStream>,
         last_acknowledged: u64,
     ) -> io::Result<()> {
+        if last_acknowledged > self.sequence_num {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "follower claims to acknowledge operations beyond leader's sequence number",
+            ));
+        }
+
         let state = FollowerState::new(connection, last_acknowledged)?;
 
         self.followers.push(state);
