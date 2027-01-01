@@ -1,12 +1,12 @@
 use super::{Follower, Leader};
 use crate::network::{ClientRequest, Connection, Message, Payload, Replicate};
 use crate::storage::Storage;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-fn connected_pair() -> io::Result<(Connection<TcpStream>, TcpStream)> {
+pub(super) fn connected_pair() -> io::Result<(Connection<TcpStream>, TcpStream)> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let peer = TcpStream::connect(listener.local_addr()?)?;
     let (node, _) = listener.accept()?;
@@ -49,6 +49,7 @@ fn replication(message: Message) -> Replicate {
 
 mod leader {
     use super::*;
+    use crate::replication::leader::{replication_lag, run_ack_listener};
 
     #[test]
     fn put_returns_success() {
@@ -263,6 +264,66 @@ mod leader {
             Some(Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))
         );
     }
+
+    #[test]
+    fn test_replication_lag() {
+        assert_eq!(replication_lag(10, 10, 10), Some(0));
+        assert_eq!(replication_lag(10, 10, 7), Some(3));
+        assert_eq!(replication_lag(10, 7, 7), Some(3));
+        assert_eq!(replication_lag(10, 10, 11), None);
+    }
+
+    #[test]
+    fn ack_updates_last_acknowledged() -> io::Result<()> {
+        let (mut follower, stream) = connected_pair()?;
+        follower.send(&Message::ack(5))?;
+        drop(follower);
+
+        assert_eq!(run_ack_listener(Connection::new(stream))?, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn duplicate_ack_does_not_change_progress() -> io::Result<()> {
+        let (mut follower, stream) = connected_pair()?;
+        follower.send(&Message::ack(5))?;
+        follower.send(&Message::ack(5))?;
+        drop(follower);
+
+        assert_eq!(run_ack_listener(Connection::new(stream))?, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn older_ack_does_not_change_progress() -> io::Result<()> {
+        let (mut follower, stream) = connected_pair()?;
+        follower.send(&Message::ack(5))?;
+        follower.send(&Message::ack(4))?;
+        drop(follower);
+
+        assert_eq!(run_ack_listener(Connection::new(stream))?, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn unsupported_message_in_ack_listener_returns_error() -> io::Result<()> {
+        let (mut follower, stream) = connected_pair()?;
+        follower.send(&Message::response_success())?;
+        drop(follower);
+
+        let error = run_ack_listener(Connection::new(stream)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        Ok(())
+    }
+
+    #[test]
+    fn listener_exits_on_follower_disconnect() -> io::Result<()> {
+        let (follower, stream) = connected_pair()?;
+        drop(follower);
+
+        assert_eq!(run_ack_listener(Connection::new(stream))?, 0);
+        Ok(())
+    }
 }
 
 mod follower {
@@ -401,7 +462,7 @@ mod follower {
 
         let error =
             Follower::process_replication(&storage, &mut last_applied, replicate).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
     }
 
     #[test]
@@ -412,7 +473,7 @@ mod follower {
         client.send(&Message::replicate_put(1, b"k".to_vec(), b"v".to_vec()))?;
 
         let error = Follower::handle_client(&storage, Connection::new(stream)).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert_eq!(client.receive()?, None);
         assert_eq!(storage.read().unwrap().get("k")?, None);
         Ok(())
@@ -426,7 +487,7 @@ mod follower {
         leader.send(&Message::request_put(b"k".to_vec(), b"v".to_vec()))?;
 
         let error = Follower::handle_leader(&storage, Connection::new(stream)).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert!(matches!(
             leader.receive()?.and_then(|message| message.payload),
             Some(Payload::Subscribe(_))
@@ -507,7 +568,7 @@ mod follower {
         let error = Follower::process_replication(&storage, &mut last_applied, replication(put))
             .unwrap_err();
 
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
         assert_eq!(last_applied, 0);
         let get = Message::request_get(b"a".to_vec());
         assert_eq!(
@@ -526,7 +587,7 @@ mod follower {
         let error = Follower::process_replication(&storage, &mut last_applied, replication(put))
             .unwrap_err();
 
-        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
         assert_eq!(last_applied, 0);
     }
 }

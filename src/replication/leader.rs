@@ -257,7 +257,7 @@ impl Leader {
                 Ok(()) => {
                     follower.last_sent = self.sequence_num;
                     true
-                },
+                }
                 Err(e) => {
                     eprintln!("Error replicating to a follower: {e}");
                     false
@@ -292,4 +292,23 @@ impl Leader {
         self.sequence_num += 1;
         self.sequence_num
     }
+}
+
+#[cfg(test)]
+pub(super) fn replication_lag(leader_sequence: u64, last_sent: u64, last_ack: u64) -> Option<u64> {
+    let (connection, _peer) = super::tests::connected_pair().unwrap();
+    let follower = FollowerState {
+        connection,
+        last_sent,
+        last_acknowledged: Arc::new(AtomicU64::new(last_ack)),
+        listener_handle: None,
+    };
+    follower.replication_lag(leader_sequence)
+}
+
+#[cfg(test)]
+pub(super) fn run_ack_listener(connection: Connection<TcpStream>) -> io::Result<u64> {
+    let last_acknowledged = Arc::new(AtomicU64::new(0));
+    FollowerState::ack_listener(connection, Arc::clone(&last_acknowledged))?;
+    Ok(last_acknowledged.load(Ordering::Relaxed))
 }
